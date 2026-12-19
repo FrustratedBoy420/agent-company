@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Company dashboard</title>
+<style>
+:root{
+  --bg:#f6f7f9; --panel:#ffffff; --ink:#15181d; --muted:#5f6773; --line:#e3e6ea;
+  --accent:#2f5bea; --ok:#1f9d55; --warn:#c98a04; --bad:#d64545; --info:#2f7fd6; --off:#9aa3ad;
+  --senior:#7a4ef0; --ml:#0f9b8e; --junior:#e0752d; --mgr:#15181d;
+  --radius:10px; --shadow:0 1px 2px rgba(0,0,0,.05),0 2px 8px rgba(0,0,0,.04);
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#0f1115; --panel:#171a20; --ink:#e8eaee; --muted:#98a1ad; --line:#272c35;
+    --accent:#6d8cff; --mgr:#e8eaee; --shadow:none;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#0f1115; --panel:#171a20; --ink:#e8eaee; --muted:#98a1ad; --line:#272c35;
+  --accent:#6d8cff; --mgr:#e8eaee; --shadow:none;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:14px 20px;border-bottom:1px solid var(--line);background:var(--panel);position:sticky;top:0;z-index:2}
+h1{font-size:17px;margin:0;font-weight:650;letter-spacing:-.01em}
+h2{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:0 0 10px;font-weight:600}
+.live{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--off);display:inline-block;flex:none}
+.live.on .dot{background:var(--ok);box-shadow:0 0 0 3px color-mix(in srgb,var(--ok) 25%,transparent)}
+.stats{display:flex;gap:6px;flex-wrap:wrap;margin-left:auto}
+.chip{font-size:12px;padding:3px 9px;border:1px solid var(--line);border-radius:999px;color:var(--muted);white-space:nowrap}
+.chip b{color:var(--ink);font-weight:650}
+main{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:16px;padding:16px 20px;max-width:1500px;margin:0 auto}
+@media (max-width:980px){main{grid-template-columns:minmax(0,1fr);padding:12px 16px}}
+section.panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:14px;box-shadow:var(--shadow);margin-bottom:16px;min-width:0}
+/* org chart */
+.org{overflow-x:auto;padding-bottom:4px}
+.node{display:flex;flex-direction:column;align-items:center}
+.children{display:flex;gap:14px;justify-content:center;padding-top:18px;position:relative}
+.children::before{content:"";position:absolute;top:0;left:50%;height:10px;border-left:1px solid var(--line)}
+.children>.node{position:relative;padding-top:10px}
+.children>.node::before{content:"";position:absolute;top:0;left:50%;height:10px;border-left:1px solid var(--line)}
+.children>.node::after{content:"";position:absolute;top:0;left:0;right:0;border-top:1px solid var(--line)}
+.children>.node:first-child::after{left:50%}
+.children>.node:last-child::after{right:50%}
+.children>.node:only-child::after{display:none}
+.card{width:218px;border:1px solid var(--line);border-radius:var(--radius);padding:10px 11px;background:var(--panel);position:relative}
+.card.working{border-color:color-mix(in srgb,var(--warn) 55%,var(--line))}
+.card.reviewing{border-color:color-mix(in srgb,var(--info) 55%,var(--line))}
+.who{display:flex;gap:9px;align-items:center}
+.av{width:32px;height:32px;border-radius:50%;display:grid;place-items:center;color:#fff;font-weight:650;font-size:12px;flex:none}
+.name{font-weight:620;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sub{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.st{margin-top:8px;font-size:12px;display:flex;gap:6px;align-items:flex-start}
+.st .dot{margin-top:5px}
+.st.idle .dot{background:var(--ok)} .st.working .dot{background:var(--warn);animation:pulse 1.4s infinite}
+.st.reviewing .dot{background:var(--info);animation:pulse 1.4s infinite}
+@keyframes pulse{50%{opacity:.35}}
+@media (prefers-reduced-motion:reduce){.st .dot{animation:none!important}}
+.st .txt{min-width:0;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.timer{font-variant-numeric:tabular-nums;color:var(--muted)}
+.x{position:absolute;top:6px;right:8px;border:0;background:none;color:var(--muted);cursor:pointer;font-size:15px;line-height:1;padding:2px;opacity:0}
+.card:hover .x,.x:focus{opacity:1}
+/* board */
+.board{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}
+.col{background:color-mix(in srgb,var(--bg) 60%,var(--panel));border:1px solid var(--line);border-radius:8px;padding:8px;min-height:80px}
+.col h3{margin:0 0 8px;font-size:12px;font-weight:620;display:flex;justify-content:space-between;color:var(--muted)}
+.t{background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:7px 8px;margin-bottom:6px;font-size:13px}
+.t .tid{color:var(--muted);font-variant-numeric:tabular-nums;margin-right:4px}
+.t .meta{font-size:11.5px;color:var(--muted);margin-top:3px;display:flex;gap:6px;flex-wrap:wrap}
+.t a{color:var(--accent)}
+.empty{color:var(--muted);font-size:12px;padding:4px 2px}
+/* feed */
+.feed{list-style:none;margin:0;padding:0;max-height:520px;overflow:auto}
+.feed li{padding:7px 0;border-bottom:1px solid var(--line);font-size:12.5px}
+.feed li:last-child{border-bottom:0}
+.k{display:inline-block;font-size:10.5px;font-weight:650;letter-spacing:.03em;padding:1px 6px;border-radius:4px;margin-right:4px;background:color-mix(in srgb,var(--muted) 15%,transparent);color:var(--muted)}
+.k.BLOCKED,.k.FAILED{background:color-mix(in srgb,var(--bad) 15%,transparent);color:var(--bad)}
+.k.REVIEW,.k.REVIEWING{background:color-mix(in srgb,var(--info) 15%,transparent);color:var(--info)}
+.k.APPROVED,.k.JOINED{background:color-mix(in srgb,var(--ok) 15%,transparent);color:var(--ok)}
+.k.CLAIMED,.k.CHANGES,.k.ESCALATED{background:color-mix(in srgb,var(--warn) 18%,transparent);color:var(--warn)}
+.feed .time{color:var(--muted);font-variant-numeric:tabular-nums;margin-right:4px}
+.feed .body{color:var(--muted);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* invite */
+form{display:grid;gap:8px}
+label{font-size:12px;color:var(--muted);display:grid;gap:3px}
+input,select,button{font:inherit;color:inherit}
+input,select{border:1px solid var(--line);background:var(--bg);border-radius:7px;padding:7px 9px;width:100%}
+button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;padding:8px 12px;font-weight:600;cursor:pointer}
+button.ghost{background:none;border:1px solid var(--line);border-radius:7px;padding:5px 10px;cursor:pointer;font-size:12px}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.code{margin-top:12px;border:1px dashed var(--line);border-radius:8px;padding:10px}
+.big{font:650 22px/1.2 ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.08em}
+.join{font:12px/1.4 ui-monospace,SFMono-Regular,Consolas,monospace;word-break:break-all;background:var(--bg);border-radius:6px;padding:7px;margin:8px 0;user-select:all}
+.hint{font-size:12px;color:var(--muted)}
+.err{color:var(--bad);font-size:12px;min-height:1em}
+.gate{max-width:520px;margin:12vh auto;padding:0 16px;text-align:center;color:var(--muted)}
+.gate code{background:var(--panel);border:1px solid var(--line);padding:2px 6px;border-radius:5px}
+</style>
+</head>
+<body>
+<div id="gate" class="gate" hidden>
+  <h1 style="color:var(--ink)">Manager key needed</h1>
+  <p>Open the dashboard link that <code>agentcompany.py hub</code> printed. It ends with <code>#key=…</code>.</p>
+</div>
+
+<div id="app" hidden>
+<header>
+  <h1 id="company">Company</h1>
+  <span id="live" class="live"><span class="dot"></span><span id="livetxt">connecting…</span></span>
+  <div class="stats" id="stats"></div>
+</header>
+<main>
+  <div>
+    <section class="panel"><h2>Organization</h2><div class="org" id="org"></div></section>
+    <section class="panel"><h2>Work</h2><div class="board" id="board"></div></section>
+  </div>
+  <aside>
+    <section class="panel">
+      <h2>Hire an employee</h2>
+      <form id="invite">
+        <label>Name <input name="name" placeholder="e.g. Asha" maxlength="60"></label>
+        <label>Role
+          <select name="role">
+            <option value="senior-engineer">Senior engineer</option>
+            <option value="ml-engineer">ML engineer</option>
+            <option value="junior-engineer">Junior engineer</option>
+          </select>
+        </label>
+        <label>Reports to <select name="reports_to" id="reportsTo"></select></label>
+        <button class="primary" type="submit">Generate join code</button>
+        <div class="err" id="inviteErr"></div>
+      </form>
+      <div id="codeBox" class="code" hidden></div>
+    </section>
+    <section class="panel"><h2>Live feed</h2><ul class="feed" id="feed"></ul></section>
+  </aside>
+</main>
+</div>
+
+<script>
+const key = new URLSearchParams(location.hash.slice(1)).get("key");
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const ROLE = {"senior-engineer":["Senior engineer","var(--senior)"],"ml-engineer":["ML engineer","var(--ml)"],"junior-engineer":["Junior engineer","var(--junior)"]};
+const COLS = [["ready","Ready"],["claimed","Working"],["blocked","Blocked"],["review","In review"],["changes","Changes asked"],["done","Done"],["held","Held"]];
+let S = null, skew = 0;
+
+if (!key) { $("gate").hidden = false; } else { $("app").hidden = false; connect(); }
+
+function connect(){
+  const es = new EventSource("/api/events?key=" + encodeURIComponent(key));
+  es.addEventListener("state", e => { const m = JSON.parse(e.data); S = m.state; skew = Date.now()/1000 - S.now; render(); setLive(true); });
+  es.onerror = () => { setLive(false); };
+}
+function setLive(on){ $("live").classList.toggle("on", on); $("livetxt").textContent = on ? "live" : "reconnecting…"; }
+
+function initials(n){ return (n||"?").split(/\s+/).map(w=>w[0]).join("").slice(0,2).toUpperCase(); }
+function ago(ts){ const s = Math.max(0, Math.floor(Date.now()/1000 - skew - ts)); const m = Math.floor(s/60); return m>=60 ? `${Math.floor(m/60)}h ${String(m%60).padStart(2,"0")}m` : `${String(m).padStart(2,"0")}:${String(s%60).padStart(2,"0")}`; }
+
+function card(e){
+  const [label, color] = ROLE[e.role] || [e.role, "var(--muted)"];
+  let cls = "offline", txt = "offline";
+  if (e.online && e.job){ cls = e.job.type === "review" ? "reviewing" : "working";
+    txt = `${cls === "reviewing" ? "Reviewing" : "Working on"} #${e.job.task} ${esc(e.job.title)} · <span class="timer" data-since="${e.job.since}">${ago(e.job.since)}</span>`; }
+  else if (e.online) { cls = "idle"; txt = "idle, waiting for work"; }
+  else if (e.job) { txt = `offline (holds #${e.job.task})`; }
+  return `<div class="card ${cls}">
+    <button class="x" title="Remove ${esc(e.id)}" aria-label="Remove ${esc(e.id)}" data-remove="${esc(e.id)}">×</button>
+    <div class="who"><div class="av" style="background:${color}">${esc(initials(e.name))}</div>
+      <div style="min-width:0"><div class="name">${esc(e.name)}</div><div class="sub">${esc(label)} · ${esc(e.id)} · ${esc(e.agent)}</div></div></div>
+    <div class="st ${cls}"><span class="dot"></span><span class="txt">${txt}</span></div></div>`;
+}
+function tree(boss){
+  const kids = S.employees.filter(e => (e.reports_to || "manager") === boss);
+  if (!kids.length) return "";
+  return `<div class="children">${kids.map(e => `<div class="node">${card(e)}${tree(e.id)}</div>`).join("")}</div>`;
+}
+function render(){
+  document.title = `${S.company} · dashboard`;
+  $("company").textContent = S.company;
+  const E = S.employees, T = S.tasks;
+  const n = s => T.filter(t => t.status === s).length;
+  $("stats").innerHTML = [["online", `${E.filter(e=>e.online).length}/${E.length}`],["working", E.filter(e=>e.online&&e.job).length],
+    ["ready", n("ready")],["blocked", n("blocked")],["review", n("review")],["done", n("done")]]
+    .map(([k,v]) => `<span class="chip">${k} <b>${v}</b></span>`).join("");
+
+  const mgr = `<div class="card"><div class="who"><div class="av" style="background:var(--mgr);color:var(--panel)">M</div>
+    <div><div class="name">Manager</div><div class="sub">You · orchestrator</div></div></div>
+    <div class="st idle"><span class="dot"></span><span class="txt">${n("blocked")} blocked · ${T.filter(t=>t.status==="review"&&t.reviewer==="manager").length} to review</span></div></div>`;
+  $("org").innerHTML = `<div class="node">${mgr}${tree("manager") || '<p class="empty">No employees yet. Generate a join code on the right.</p>'}</div>`;
+
+  const done = id => (T.find(t=>t.id===id)||{}).status === "done";
+  $("board").innerHTML = COLS.filter(([s]) => s !== "held" || n("held")).map(([s,label]) => {
+    let rows = T.filter(t => t.status === s); if (s === "done") rows = rows.slice(-8).reverse();
+    return `<div class="col"><h3>${label}<span>${T.filter(t=>t.status===s).length}</span></h3>${rows.map(t => {
+      const wait = s === "ready" && t.depends.some(d => !done(d)) ? `<span>waits on ${t.depends.filter(d=>!done(d)).map(d=>"#"+d).join(", ")}</span>` : "";
+      const pr = t.pr ? (/^https?:\/\//.test(t.pr) ? `<a href="${esc(t.pr)}" target="_blank" rel="noopener">PR</a>` : `<span>${esc(t.pr)}</span>`) : "";
+      const rv = s === "review" ? `<span>review: ${esc(t.reviewer)}</span>` : "";
+      return `<div class="t"><span class="tid">#${t.id}</span>${esc(t.title)}<div class="meta"><span>${esc(t.assignee)}</span>${rv}${wait}${pr}</div></div>`;
+    }).join("") || '<div class="empty">—</div>'}</div>`; }).join("");
+
+  $("feed").innerHTML = S.events.map(ev => {
+    const t = new Date(ev.ts*1000).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit",second:"2-digit"});
+    const first = (ev.body||"").split("\n")[0];
+    return `<li><span class="time">${t}</span><span class="k ${esc(ev.kind)}">${esc(ev.kind)}</span>${ev.task_id?`#${ev.task_id} `:""}<b>${esc(ev.actor)}</b>${first?`<div class="body" title="${esc(ev.body)}">${esc(first)}</div>`:""}</li>`;
+  }).join("") || '<li class="empty">Nothing yet.</li>';
+
+  const sel = $("reportsTo"), cur = sel.value;
+  sel.innerHTML = `<option value="">Auto (junior → first senior)</option><option value="manager">Manager</option>` +
+    E.map(e => `<option value="${esc(e.id)}">${esc(e.name)} (${esc(e.id)})</option>`).join("");
+  sel.value = [...sel.options].some(o => o.value === cur) ? cur : "";
+}
+setInterval(() => document.querySelectorAll(".timer").forEach(el => el.textContent = ago(+el.dataset.since)), 1000);
+
+async function post(path, body){
+  const r = await fetch(path, {method:"POST", headers:{"Content-Type":"application/json","Authorization":"Bearer "+key}, body: JSON.stringify(body)});
+  const j = await r.json(); if (!r.ok) throw new Error(j.error || r.statusText); return j;
+}
+$("invite").addEventListener("submit", async ev => {
+  ev.preventDefault(); $("inviteErr").textContent = "";
+  const f = new FormData(ev.target);
+  try {
+    const r = await post("/api/invites", {name: f.get("name"), role: f.get("role"), reports_to: f.get("reports_to") || null});
+    const box = $("codeBox"); box.hidden = false;
+    box.innerHTML = `<div class="hint">${esc(r.name)} · ${esc(ROLE[r.role][0])} · reports to ${esc(r.reports_to)} · valid ${r.expires_in_hours}h, one use</div>
+      <div class="big">${esc(r.code)}</div>
+      <div class="join" id="joinStr">${esc(r.join)}</div>
+      <button class="ghost" type="button" id="copyBtn">Copy join code</button>
+      <p class="hint">On the new laptop, tell Claude:<br><i>"join the company with code AC1-…"</i><br>or run <code>python agentcompany.py join &lt;code&gt; --agent claude</code></p>`;
+    $("copyBtn").onclick = () => copy(r.join, $("copyBtn"));
+  } catch (e) { $("inviteErr").textContent = e.message; }
+});
+function copy(text, btn){
+  const done = () => { btn.textContent = "Copied"; setTimeout(() => btn.textContent = "Copy join code", 1500); };
+  if (navigator.clipboard && isSecureContext) navigator.clipboard.writeText(text).then(done);
+  else { const r = document.createRange(); r.selectNodeContents($("joinStr")); const s = getSelection(); s.removeAllRanges(); s.addRange(r); try { document.execCommand("copy"); done(); } catch {} }
+}
+$("org").addEventListener("click", async ev => {
+  const id = ev.target.dataset && ev.target.dataset.remove; if (!id) return;
+  if (!confirm(`Remove ${id}? Their laptop disconnects and must join again with a new code.`)) return;
+  try { await post(`/api/employees/${encodeURIComponent(id)}/remove`, {}); } catch (e) { alert(e.message); }
+});
+</script>
+</body>
+</html>
