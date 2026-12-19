@@ -344,6 +344,17 @@ class Hub:
                 raise ValueError(f"unknown employee {to}")
             self.set_task(tid, assignee=to)
             self.event(tid, "manager", "REASSIGNED", f"-> {to}")
+        elif action == "reviewer":
+            to = to or "manager"
+            if to != "manager" and not self.employee(to):
+                raise ValueError(f"unknown employee {to}")
+            if to == t["assignee"]:
+                raise ValueError("reviewer must differ from assignee")
+            if t["job_lock"] and t["job_type"] == "review":
+                raise ValueError("a review is running on this task; cancel it first")
+            pending = 1 if st == "review" and to != "manager" else 0
+            self.set_task(tid, reviewer=to, review_pending=pending)
+            self.event(tid, "manager", "REVIEWER", f"-> {to}")
         elif action == "cancel":
             if t["job_lock"] and t["job_lock"] in self.streams:
                 self.streams[t["job_lock"]].put(("cancel", {"task": tid}))
@@ -816,6 +827,12 @@ def cmd_invite(args) -> None:
     print(f"  join:  {r['join']}")
     print(f"On the employee laptop tell Claude: \"join the company with code {r['join']}\"")
     print(f"or run: python agentcompany.py join {r['join']} --agent claude")
+    saved = (read_json(HOME / "manager.json", {}) or {}).get("public_url")
+    code_url = decode_join(r["join"])[0]
+    if saved and code_url.rstrip("/") != saved.rstrip("/"):
+        print(f"warning: this code points at {code_url}, but manager.json says {saved}. "
+              "A hub started before that address was saved is still running: restart it "
+              "(`agentcompany.py hub`) and make a new code.", file=sys.stderr)
 
 
 def cmd_team(args) -> None:
@@ -1301,13 +1318,15 @@ def main() -> None:
     t.add_argument("--size", default="")
     t.add_argument("--held", action="store_true")
 
-    for name in ("answer", "approve", "changes", "ready", "cancel", "reassign"):
-        a = sub.add_parser(name, help=f"{name} a task")
+    for name in ("answer", "approve", "changes", "ready", "cancel", "reassign", "reviewer"):
+        a = sub.add_parser(name, help="change who reviews a task" if name == "reviewer" else f"{name} a task")
         a.add_argument("task", type=int)
         a.add_argument("--body", default="")
         a.add_argument("--body-file")
         if name == "reassign":
             a.add_argument("--to", required=True)
+        if name == "reviewer":
+            a.add_argument("--to", required=True, help="employee id, or manager")
 
     r = sub.add_parser("remove", help="remove an employee")
     r.add_argument("employee")
