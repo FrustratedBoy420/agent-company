@@ -464,6 +464,18 @@ class Hub:
         self.broadcast(None)
 
 
+class HubServer(ThreadingHTTPServer):
+    daemon_threads = True
+    # Clients that vanish (closed tab, stopped watcher, Wi-Fi drop) are normal for a
+    # long-lived push server; don't print a traceback for them. Real errors still print.
+    QUIET = (ConnectionResetError, ConnectionAbortedError, BrokenPipeError, TimeoutError)
+
+    def handle_error(self, request, client_address) -> None:
+        if isinstance(sys.exc_info()[1], self.QUIET):
+            return
+        super().handle_error(request, client_address)
+
+
 class Handler(BaseHTTPRequestHandler):
     hub: Hub
     protocol_version = "HTTP/1.1"
@@ -641,10 +653,9 @@ def cmd_hub(args) -> None:
     Handler.hub = hub
     port = cfg["port"]
     try:
-        srv = ThreadingHTTPServer((args.host, port), Handler)
+        srv = HubServer((args.host, port), Handler)
     except OSError as e:
         die(f"cannot listen on port {port} ({e}). Is the hub already running?")
-    srv.daemon_threads = True
     log(f"{cfg['company']} hub on {args.host}:{port}")
     log(f"dashboard (this laptop): http://127.0.0.1:{port}/#key={cfg['key']}")
     log(f"employees join via:      {hub.public_url()}")
