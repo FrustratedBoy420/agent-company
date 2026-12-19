@@ -2,3 +2,4 @@ __pycache__/
 *.pyc
 .agentcompany/
 *-worktrees/
+.claude/worktrees/

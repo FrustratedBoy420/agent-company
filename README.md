@@ -1,69 +1,276 @@
-# agent-company skill
+<div align="center">
 
-Run several laptops as one company of AI agents. You talk to one laptop, the
-manager. It hires employees (senior engineer, ML engineer, junior engineer),
-splits your request into tasks and pushes each task to the right laptop
-instantly. A live dashboard shows who is doing what.
+# agent-company
 
+**Run several laptops as one company of AI agents.**
+You talk to one manager. It hires engineers, splits the work, and pushes each
+task to the right laptop the moment it is assigned.
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue)
+![Dependencies: none](https://img.shields.io/badge/dependencies-stdlib%20only-brightgreen)
+![Agents](https://img.shields.io/badge/agents-Claude%20%7C%20Codex%20%7C%20Gemini%20%7C%20Aider-8a63d2)
+
+![Dashboard: org chart, live task board and event feed](docs/screenshots/dashboard-light.png)
+
+</div>
+
+## What it does
+
+- **One chat, many machines.** You talk only to the manager laptop. It plans,
+  assigns, unblocks and reviews. The other laptops work on their own.
+- **A real org chart.** Hire a *senior engineer*, an *ML engineer* and *junior
+  engineers*. Juniors report to a senior, and the senior's agent reviews their
+  work before you hear the verdict.
+- **Join with a code.** The dashboard makes a one-time code. On a new laptop,
+  say *"join the company with code AC1-…"*, and that laptop is on the team.
+- **No polling.** Every employee keeps one open connection to the hub. A task
+  is pushed the instant it is assigned (0.3 ms inside the hub in tests).
+- **Any model, any OS.** Each laptop picks its own agent: Claude Code, OpenAI
+  Codex, Gemini CLI, Aider, or any CLI with a headless mode. Windows, macOS
+  and Linux.
+- **Zero dependencies.** One Python file using only the standard library, plus
+  git. The dashboard is a single HTML file and works on an offline LAN.
+
+## How it works
+
+```mermaid
+flowchart LR
+    you([You]) -- chat --> M
+
+    subgraph L1["Laptop 1: manager"]
+        M["Manager agent<br/>(Claude Code, Codex, ...)"] -- CLI --> H[("Hub<br/>tasks · events<br/>dashboard :8765")]
+    end
+
+    H <-- "tasks pushed · reports back" --> S["Laptop 2<br/>senior-1 · Claude"]
+    H <-- "tasks pushed · reports back" --> ML["Laptop 3<br/>ml-1 · Codex"]
+    H <-- "tasks pushed · reports back" --> J["Laptop 4<br/>junior-1 · Gemini"]
+    S & ML & J -- "branches, PRs" --> G[(Shared git remote)]
 ```
-                 you ── chat ──▶ MANAGER laptop (Claude Code + skill)
-                                   hub: tasks · push channel · dashboard :8765
-                    ┌──────────────────┼──────────────────┐
-          live push │                  │                  │
-           senior-1 (claude)      ml-1 (codex)      junior-1 (gemini)
-           joined with code       joined with code  joined with code
-                    └──── branches / PRs on the shared git remote ────┘
+
+1. The **manager** starts the hub, which serves the dashboard and keeps the
+   task list in SQLite.
+2. **Employees** join once with a code and run `work`, a watcher that stays
+   connected.
+3. When the manager assigns a task, the hub pushes it to that laptop. The
+   watcher creates a git worktree on a fresh branch and starts the laptop's
+   agent CLI with the task, its role guide and a playbook.
+4. The agent codes, tests, pushes its branch, and reports `review` (or
+   `blocked` with one question). The dashboard updates immediately.
+5. The reviewer, either the manager or a senior for junior work, approves or
+   asks for changes. **A human merges.**
+
+### Task lifecycle
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    [*] --> ready: assign
+    ready --> claimed: pushed to laptop
+    claimed --> review: agent reports review
+    claimed --> blocked: question / failure
+    blocked --> ready: manager answers
+    review --> done: approved
+    review --> changes: changes requested
+    changes --> claimed: agent fixes
+    done --> [*]: human merges
 ```
 
-- **No delay:** each employee keeps one open connection to the hub. The hub
-  pushes a task the moment it is assigned: 0.3 ms inside the hub in tests,
-  plus network time. The agent CLI then takes a few seconds to start.
-- **Join codes:** the dashboard's "Hire an employee" makes a one-time code
-  (24h). On the new laptop, say *"join the company with code AC1-…"*.
-- **Company structure:** juniors report to a senior. Give a junior's task
-  `--reviewer senior-1` and the senior's agent reviews it before you hear the
-  verdict.
-- **Any model:** each laptop picks its agent at join: `claude`, `codex`,
-  `gemini`, `aider`, or a custom command.
-- **Standard library only:** Python 3.9+ and git. `gh` is optional, for PRs.
+Tasks can depend on other tasks (`--depends 1,2`). The hub releases a task the
+moment its dependencies are done.
 
-## Install (all 4 laptops)
+## Quick start
+
+You need Python 3.9+ and git on every laptop. Employee laptops also need their
+agent CLI installed and logged in, and push access to the project repo.
+
+### 1. Install the skill (every laptop)
 
 ```bash
-python .claude/skills/agent-company/scripts/agentcompany.py install   # copies to ~/.claude/skills/agent-company
+git clone https://github.com/FrustratedBoy420/agent-company
+python agent-company/.claude/skills/agent-company/scripts/agentcompany.py install
 ```
-Restart Claude Code afterward. Or keep it project-scoped in a repo's
-`.claude/skills/`.
 
-## Manager laptop
+This copies the skill to `~/.claude/skills/agent-company`. Restart Claude Code
+after installing. Other agents: see [Works with](#works-with).
 
-Tell Claude: *"start the company for repo https://github.com/me/app.git"*.
-It starts the hub, gives you the dashboard link, and follows live events.
-Hire from the dashboard, then say what you want built.
+### 2. Start the company (manager laptop)
 
-## Employee laptops
+Tell your agent:
 
-Install and log in to the agent CLI (for example `claude`), make sure git can
-push to the repo, then tell Claude: *"join the company with code AC1-…"*.
-It joins, clones the repo and starts the watcher. After that, nobody needs to
-touch that laptop.
+> start the company for repo https://github.com/me/my-app.git
 
-## Networks
+Or run it yourself:
 
-The same Wi-Fi or office LAN works out of the box. Allow port 8765 through
-the manager laptop's firewall when Windows asks. For laptops in different
-places, run an HTTPS tunnel on the manager, for example
-`cloudflared tunnel --url http://localhost:8765`, start the hub with
-`--public-url https://<tunnel-host>`, and generate fresh codes.
+```bash
+python ~/.claude/skills/agent-company/scripts/agentcompany.py hub \
+  --company "Nimbus Labs" --repo-url https://github.com/me/my-app.git
+```
+
+Open the printed dashboard link (`http://127.0.0.1:8765/#key=…`).
+
+### 3. Hire (dashboard) and join (each employee laptop)
+
+On the dashboard, use **Hire an employee**: pick a name, a role and who they
+report to, then copy the `AC1-…` code. On the employee laptop:
+
+> join the company with code AC1-eyJ1Ijoi… using codex
+
+Or:
+
+```bash
+python ~/.claude/skills/agent-company/scripts/agentcompany.py join AC1-eyJ1Ijoi… --agent codex
+python ~/.claude/skills/agent-company/scripts/agentcompany.py work
+```
+
+The laptop clones the repo and waits for work. Nobody needs to touch it again.
+
+### 4. Give the manager a goal
+
+> Build a churn-prediction API: a /score endpoint, a feature pipeline, a
+> baseline model and tests.
+
+The manager splits the goal into tasks, routes them by role, shows you the
+plan, and dispatches on your OK. It then answers blocked questions and reviews
+work as events arrive, and tells you which branches are ready to merge.
+
+## The dashboard
+
+Live org chart, who is working on what and for how long, a task board, a
+live feed, and hiring. Light and dark follow your system. Force one with
+`#theme=dark` or `#theme=light` after the key in the URL.
+
+<p align="center">
+  <img src="docs/screenshots/dashboard-dark.png" alt="Dashboard in dark mode" width="72%">
+  &nbsp;
+  <img src="docs/screenshots/mobile.png" alt="Dashboard on a phone" width="24%">
+</p>
+
+## Works with
+
+**Employees** run whatever CLI you choose at join time:
+
+| Agent        | `--agent` | Models                         | Default command                                      |
+|--------------|-----------|--------------------------------|------------------------------------------------------|
+| Claude Code  | `claude`  | Claude                         | `claude -p --permission-mode acceptEdits --allowedTools …` |
+| OpenAI Codex | `codex`   | OpenAI (GPT / o-series)        | `codex exec --full-auto -`                           |
+| Gemini CLI   | `gemini`  | Gemini                         | `gemini --yolo -p {prompt}`                          |
+| Aider        | `aider`   | OpenAI, Anthropic, local, ...  | `aider --yes-always --message-file {prompt_file}`    |
+| Anything     | your name | any                            | define it in `~/.agentcompany/agents.json`           |
+
+Custom agent, for example a specific OpenAI model or a local model through
+Aider and Ollama:
+
+```json
+{
+  "codex-gpt5": { "cmd": ["codex", "exec", "--full-auto", "-m", "gpt-5", "-"], "prompt_via": "stdin" },
+  "local":      { "cmd": ["aider", "--model", "ollama/qwen2.5-coder", "--yes-always",
+                          "--message-file", "{prompt_file}"], "prompt_via": "file" }
+}
+```
+
+`prompt_via` is `stdin`, `arg` (uses `{prompt}`) or `file` (uses
+`{prompt_file}`). CLI flags change between versions, so check `<cli> --help`.
+
+**The manager** can be any agent that reads files and runs shell commands.
+Claude Code loads the skill automatically. Codex, Cursor, Gemini CLI and
+others read [`AGENTS.md`](AGENTS.md), which points them to the same
+instructions. Everything the manager does goes through the CLI below, so you
+can also run it by hand.
+
+## CLI reference
+
+`AC` = `python ~/.claude/skills/agent-company/scripts/agentcompany.py`
+
+| Where    | Command                                                        | What it does                                    |
+|----------|----------------------------------------------------------------|-------------------------------------------------|
+| manager  | `AC hub [--company] [--repo-url] [--public-url] [--port]`      | Start hub and dashboard (keeps running)         |
+| manager  | `AC invite --role senior-engineer --name Asha [--reports-to]`  | One-time join code, valid 24 h                  |
+| manager  | `AC task --to senior-1 --title … --body-file f.md [--depends 1] [--reviewer senior-1] [--held]` | Assign a task, pushed instantly |
+| manager  | `AC answer \| approve \| changes \| ready \| cancel <id> [--body …]` | Act on a task                              |
+| manager  | `AC reassign <id> --to junior-1`                               | Move a task that is not running                 |
+| manager  | `AC team` · `AC board` · `AC show <id>`                         | Org chart, board, one task with history         |
+| manager  | `AC events --follow --actionable`                              | Live stream of events that need the manager     |
+| manager  | `AC remove <employee>`                                         | Fire an employee; their token stops working     |
+| employee | `AC join AC1-… --agent codex [--repo-dir PATH] [--timeout 90]` | Join the company                                |
+| employee | `AC work`                                                      | Stay connected and run tasks (keeps running)    |
+| agent    | `AC report review \| blocked \| note \| approve \| changes --task <id>` | Used by the agent to report back      |
+| any      | `AC install`                                                   | Copy the skill to `~/.claude/skills/`           |
+
+## Networking
+
+- **Same Wi-Fi or office LAN:** works as is. Allow Python through the manager
+  laptop's firewall when the OS asks.
+- **Different places:** expose the hub through an HTTPS tunnel, then generate
+  fresh codes:
+  ```bash
+  cloudflared tunnel --url http://localhost:8765
+  AC hub --public-url https://<your-tunnel>.trycloudflare.com
+  ```
+- Employees reconnect by themselves after network drops. A job running during
+  a drop keeps running.
 
 ## Security
 
-Anyone holding a valid code or token can push tasks to, or receive tasks
-from, your laptops. Codes are single-use and expire. Employee tokens are
-stored hashed on the hub. The manager key lives in `~/.agentcompany/` and in
-the dashboard URL fragment. Keep both private. Each task runs in its own git
-worktree with a timeout (90 min by default). Nobody merges except a human.
+This tool lets one machine start coding agents on others. Treat it like CI.
+
+- **Codes and tokens:** join codes are single-use and expire after 24 h.
+  Employee tokens are stored only as SHA-256 hashes on the hub. The manager
+  key lives in `~/.agentcompany/manager.json` and in the dashboard URL
+  fragment, which browsers never send to servers. Keep all of them private.
+- **Plain HTTP on the LAN:** use an HTTPS tunnel on networks you do not trust.
+- **Isolation:** each task runs in its own git worktree next to the repo, not
+  in the laptop owner's checkout, with a timeout (90 minutes by default).
+- **Least privilege:** the default Claude command allows git, gh, Python, npm,
+  pytest and file edits only. Avoid blanket bypass flags where you can.
+- **Humans merge.** Agents push branches and open PRs. They never merge.
+
+## Project layout
+
+```
+.claude/skills/agent-company/
+├── SKILL.md                    entry point: manager or employee?
+├── references/
+│   ├── manager.md              orchestration playbook for the manager agent
+│   └── employee.md             join + work steps for employee laptops
+├── prompts/
+│   ├── playbook.md             sent to every employee agent with a task
+│   ├── review.md               sent to a reviewer agent (senior reviewing junior)
+│   └── roles/                  senior-engineer, ml-engineer, junior-engineer
+├── assets/
+│   ├── dashboard.html          single-file live dashboard (no CDN)
+│   └── task-template.md        task body the manager fills in
+└── scripts/agentcompany.py     hub, CLI and watcher (Python stdlib)
+AGENTS.md                       same instructions for non-Claude agents
+```
+
+State lives outside the repo in `~/.agentcompany/`: `hub.db`, `manager.json`
+or `employee.json`, `agents.json` and `logs/`.
+
+## FAQ
+
+**Does an employee laptop need someone at it?**
+No. After `join` and `work`, tasks start on their own. The agent CLI must
+already be logged in, because the watcher cannot answer a login prompt.
+
+**What if an agent crashes or hangs?**
+The watcher kills it at the timeout and reports `FAILED`. The task moves to
+`blocked` so the manager can split it or rerun it.
+
+**Can two laptops share one role?**
+Yes. Hire as many as you like: `senior-1`, `senior-2`, and so on. Each gets
+its own tasks.
+
+**Does it need GitHub?**
+It needs a git remote every laptop can push to. `gh` is optional and only used
+to open PRs.
+
+## Contributing
+
+Issues and pull requests are welcome. Keep the script standard-library only
+and cross-platform. Run a local end-to-end test before you open a PR: start a
+hub, join an employee with a fake agent in `agents.json`, and assign a task.
 
 ## License
 
-MIT. See [LICENSE](LICENSE). Contributions welcome: open an issue or a pull request.
+[MIT](LICENSE)
