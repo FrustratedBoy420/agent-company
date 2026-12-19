@@ -15,6 +15,11 @@ review, report. `AC` below means `python <skill-dir>/scripts/agentcompany.py`.
    ```
    Settings are saved in `~/.agentcompany/manager.json`. Later restarts need
    only `AC hub`.
+   A background process dies with the session or job that started it, and
+   every worker then loses the hub. For a company that should outlive this
+   chat, tell the user to run `AC hub` in its own terminal window (or as a
+   login task) and leave it open. Run only one hub per laptop: before you
+   start one, check that nothing already listens on the port.
 3. From the hub output, give the user the dashboard link
    (`http://127.0.0.1:8765/#key=…`) and tell them to open it.
 4. Laptops on another network cannot reach a LAN address. Then suggest an
@@ -116,5 +121,6 @@ Needs you: merge w/senior-1/1-scoring-api. Blocked: none.
 ## Other commands
 
 `AC board` (tasks by status), `AC events` (recent), `AC reassign <n> --to <id>`,
+`AC reviewer <n> --to <id|manager>` (change who reviews a task),
 `AC cancel <n>` (also stops a running agent), `AC ready <n>` (release a held or
 blocked task), `AC remove <id>` (fire an employee; their token stops working).
