@@ -3,12 +3,12 @@
 
 One laptop is the MANAGER. It runs the hub (task store, live dashboard, push
 channel). Other laptops are EMPLOYEES (senior / ML / junior engineer). They
-join with a one-time code and keep one open connection to the hub, so a task
-reaches them the moment it is assigned. Each employee runs its own agent CLI
+join with a one-time code and keep a long poll waiting at the hub, so a task
+reaches them the moment it is assigned, across networks too. Each employee runs its own agent CLI
 (Claude Code, Codex, Gemini, Aider...). Code moves through a shared git remote.
 
 Manager laptop:
-  python agentcompany.py hub [--company NAME] [--repo-url URL] [--public-url URL]
+  python agentcompany.py hub --detach --tunnel [--company NAME] [--repo-url URL]
   python agentcompany.py invite --role senior-engineer --name Asha [--reports-to manager]
   python agentcompany.py team | board | show <task>
   python agentcompany.py task --to senior-1 --title "..." --body-file f.md [--reviewer manager] [--depends 3,4] [--held]
@@ -17,9 +17,10 @@ Manager laptop:
   python agentcompany.py events --follow [--actionable]
 Employee laptop:
   python agentcompany.py join <AC1-code> --agent claude [--repo-dir PATH]
-  python agentcompany.py work
+  python agentcompany.py work --detach
   python agentcompany.py report review|blocked|note|approve|changes --task N [--body ...|--body-file f] [--pr URL]
 Any laptop:
+  python agentcompany.py status | stop [hub|work] [--tunnel]
   python agentcompany.py install        # copy this skill into ~/.claude/skills/agent-company
 
 Python 3.9+ standard library only. Also needs git; the agent CLI on employee laptops.
@@ -79,6 +80,174 @@ DEFAULT_AGENTS = {
 
 def log(msg: str) -> None:
     print(f"{datetime.now():%H:%M:%S} {msg}", flush=True)
+
+
+# =============================================================== processes
+# `--detach` starts the hub or the watcher as its own process. It keeps running after the terminal or
+# agent session that started it closes. Pid files let `status` and `stop` find it again.
+
+def pid_file(name: str) -> Path:
+    return HOME / f"{name}.pid"
+
+
+def pid_alive(pid, image: str = "python") -> bool:
+    """True if `pid` runs and its executable name contains `image` (guards against reused pids)."""
+    if not pid:
+        return False
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+        k32 = ctypes.windll.kernel32
+        h = k32.OpenProcess(0x1000, False, int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return False
+        try:
+            code = wintypes.DWORD()
+            if not k32.GetExitCodeProcess(h, ctypes.byref(code)) or code.value != 259:  # STILL_ACTIVE
+                return False
+            buf, size = ctypes.create_unicode_buffer(1024), wintypes.DWORD(1024)
+            if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
+                return image in buf.value.lower()
+            return True
+        finally:
+            k32.CloseHandle(h)
+    try:
+        os.kill(int(pid), 0)
+    except (OSError, ValueError):
+        return False
+    try:
+        return image in Path(f"/proc/{int(pid)}/cmdline").read_bytes().decode(errors="replace").lower()
+    except OSError:
+        return True  # macOS has no /proc; the pid is alive
+
+
+def running(name: str) -> int:
+    """Pid of the live `hub` or `work` process recorded in its pid file, else 0."""
+    pid = (read_json(pid_file(name), {}) or {}).get("pid")
+    return pid if pid and pid != os.getpid() and pid_alive(pid) else 0
+
+
+def claim_pid_file(name: str) -> None:
+    write_private(pid_file(name), {"pid": os.getpid(), "started": time.time()})
+
+    def release() -> None:
+        if (read_json(pid_file(name), {}) or {}).get("pid") == os.getpid():
+            pid_file(name).unlink(missing_ok=True)
+    import atexit
+    atexit.register(release)
+
+
+def kill_pid(pid: int, tree: bool = True) -> None:
+    """Stop `pid`. tree=True also stops its children (the watcher's running agent).
+    The hub is stopped with tree=False: the tunnel it started must keep its address."""
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/PID", str(pid), "/F"] + (["/T"] if tree else []), capture_output=True)
+        for _ in range(20):  # taskkill can return before the process is gone
+            if not pid_alive(pid, ""):
+                break
+            time.sleep(0.1)
+    else:
+        try:
+            os.killpg(pid, signal.SIGTERM)  # detached processes lead their own group
+        except OSError:
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except OSError:
+                pass
+
+
+def spawn_detached(argv: list, logfile: Path, append: bool = True) -> int:
+    logfile.parent.mkdir(parents=True, exist_ok=True)
+    out = open(logfile, "a" if append else "w", encoding="utf-8")
+    kw: dict = {"stdin": subprocess.DEVNULL, "stdout": out, "stderr": subprocess.STDOUT, "close_fds": True}
+    if os.name == "nt":
+        base = 0x00000008 | 0x00000200  # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+        try:  # also leave the starter's job object, so closing that session does not kill it
+            return subprocess.Popen(argv, creationflags=base | 0x01000000, **kw).pid
+        except OSError:
+            return subprocess.Popen(argv, creationflags=base, **kw).pid
+    return subprocess.Popen(argv, start_new_session=True, **kw).pid
+
+
+def relaunch_detached(name: str, logfile: Path) -> int:
+    argv = [sys.executable, str(Path(__file__).resolve())] + [a for a in sys.argv[1:] if a != "--detach"]
+    logfile.parent.mkdir(parents=True, exist_ok=True)
+    with open(logfile, "a", encoding="utf-8") as f:
+        f.write(f"\n--- {datetime.now():%Y-%m-%d %H:%M:%S} started detached: {name}\n")
+    return spawn_detached(argv, logfile)
+
+
+def tail(path: Path, n: int = 12) -> str:
+    try:
+        return "\n".join(path.read_text(encoding="utf-8", errors="replace").splitlines()[-n:])
+    except OSError:
+        return ""
+
+
+# =============================================================== tunnel
+# `hub --tunnel` gives the hub a public HTTPS address with a Cloudflare quick tunnel, so laptops on
+# other networks can join. cloudflared runs detached and outlives hub restarts: the address, and so
+# every join code and every employee's saved hub URL, stays the same until the tunnel itself stops.
+
+CLOUDFLARED_HINT = """cloudflared is not installed. Install it, then run the command again:
+  Windows:  winget install --id Cloudflare.cloudflared
+  macOS:    brew install cloudflared
+  Linux:    https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/"""
+
+
+def cloudflared_bin() -> str:
+    found = shutil.which("cloudflared")
+    if found:
+        return found
+    for c in (r"C:\Program Files (x86)\cloudflared\cloudflared.exe", r"C:\Program Files\cloudflared\cloudflared.exe",
+              "/opt/homebrew/bin/cloudflared", "/usr/local/bin/cloudflared"):
+        if Path(c).exists():
+            return c
+    return ""
+
+
+def tunnel_alive(url: str) -> bool:
+    """A quick tunnel answers 530 once cloudflared is gone, and any other status while it runs."""
+    if "trycloudflare.com" not in (url or ""):
+        return False
+    try:
+        urllib.request.urlopen(url.rstrip("/") + "/api/health", timeout=8).close()
+        return True
+    except urllib.error.HTTPError as e:
+        return e.code != 530
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def own_tunnel_running(cfg: dict) -> bool:
+    """The tunnel `hub --tunnel` started is still running (no network check: a new address can
+    take a minute to resolve on this laptop, while other laptops already reach it)."""
+    return bool(cfg.get("tunnel_pid")) and pid_alive(cfg["tunnel_pid"], "cloudflared") \
+        and cfg.get("tunnel_url") == cfg.get("public_url")
+
+
+def ensure_tunnel(cfg: dict, port: int) -> str:
+    if own_tunnel_running(cfg) or tunnel_alive(cfg.get("public_url", "")):
+        log(f"reusing tunnel {cfg['public_url']}")
+        return cfg["public_url"]
+    exe = cloudflared_bin()
+    if not exe:
+        die(CLOUDFLARED_HINT)
+    logfile = HOME / "logs" / "tunnel.log"
+    pid = spawn_detached([exe, "tunnel", "--no-autoupdate", "--url", f"http://localhost:{port}"], logfile, append=False)
+    log("starting Cloudflare tunnel...")
+    deadline = time.time() + 45
+    while time.time() < deadline:
+        m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", tail(logfile, 200))
+        if m:
+            if cfg.get("public_url") and cfg["public_url"] != m.group(0):
+                log("tunnel address changed: laptops that joined the old address must join again with new codes")
+            cfg["tunnel_pid"], cfg["tunnel_url"] = pid, m.group(0)
+            return m.group(0)
+        if not pid_alive(pid, "cloudflared"):
+            break
+        time.sleep(0.5)
+    die(f"cloudflared did not give a tunnel address. Its log ({logfile}):\n{tail(logfile)}")
 
 
 def die(msg: str) -> None:
@@ -729,6 +898,14 @@ class Handler(BaseHTTPRequestHandler):
 
 def cmd_hub(args) -> None:
     mpath = HOME / "manager.json"
+    if pid := running("hub"):
+        cfg = read_json(mpath, {}) or {}
+        print(f"hub already running (pid {pid}). Stop it with `stop hub`.")
+        print(f"dashboard: http://127.0.0.1:{cfg.get('port', 8765)}/#key={cfg.get('key', '')}")
+        print(f"employees join via: {cfg.get('public_url') or 'this laptop (LAN)'}")
+        return
+    if args.detach:
+        return detach_hub(args, mpath)
     cfg = read_json(mpath, {}) or {}
     cfg.setdefault("key", secrets.token_urlsafe(24))
     for k in ("company", "repo_url", "public_url", "default_branch"):
@@ -738,6 +915,8 @@ def cmd_hub(args) -> None:
     cfg.setdefault("company", "Agent Company")
     cfg.setdefault("default_branch", "main")
     cfg["port"] = args.port or cfg.get("port") or 8765  # keep the saved port: join codes point at it
+    if args.tunnel:
+        cfg["public_url"] = ensure_tunnel(cfg, cfg["port"])
     write_private(mpath, cfg)
     hub = Hub(cfg, HOME / "hub.db")
     Handler.hub = hub
@@ -746,6 +925,7 @@ def cmd_hub(args) -> None:
         srv = HubServer((args.host, port), Handler)
     except OSError as e:
         die(f"cannot listen on port {port} ({e}). Is the hub already running?")
+    claim_pid_file("hub")
     log(f"{cfg['company']} hub on {args.host}:{port}")
     log(f"dashboard (this laptop): http://127.0.0.1:{port}/#key={cfg['key']}")
     log(f"employees join via:      {hub.public_url()}")
@@ -755,6 +935,27 @@ def cmd_hub(args) -> None:
         srv.serve_forever()
     except KeyboardInterrupt:
         log("hub stopped")
+
+
+def detach_hub(args, mpath: Path) -> None:
+    logfile = HOME / "logs" / "hub.log"
+    pid = relaunch_detached("hub", logfile)
+    port = args.port or (read_json(mpath, {}) or {}).get("port") or 8765
+    deadline = time.time() + 60  # a new tunnel can take ~20 s
+    while time.time() < deadline:
+        try:
+            urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=2).close()
+            cfg = read_json(mpath, {}) or {}
+            print(f"hub running in the background (pid {pid}); log: {logfile}")
+            print(f"dashboard (this laptop): http://127.0.0.1:{port}/#key={cfg['key']}")
+            print(f"employees join via:      {cfg.get('public_url') or f'http://{lan_ip()}:{port}'}")
+            print("stop it with: agentcompany.py stop hub")
+            return
+        except Exception:  # noqa: BLE001
+            if not pid_alive(pid):
+                break
+            time.sleep(0.5)
+    die(f"the hub did not start. Last lines of {logfile}:\n{tail(logfile)}")
 
 
 # =============================================================== HTTP client
@@ -1229,11 +1430,23 @@ class Employee:
 
 def cmd_work(args) -> None:
     cfg = employee_cfg()
+    if pid := running("work"):
+        die(f"`work` is already running on this laptop (pid {pid}). Stop it with `stop work`, or leave it.")
     agents = {**DEFAULT_AGENTS, **(read_json(HOME / "agents.json", {}) or {})}
     if not shutil.which(agents[cfg["agent"]]["cmd"][0]):
         die(f"agent CLI '{agents[cfg['agent']]['cmd'][0]}' not found on PATH")
     if not shutil.which("git"):
         die("git not found on PATH")
+    if args.detach:
+        logfile = HOME / "logs" / "work.log"
+        pid = relaunch_detached("work", logfile)
+        time.sleep(3)
+        if not pid_alive(pid):
+            die(f"`work` stopped right away. Last lines of {logfile}:\n{tail(logfile)}")
+        print(f"{cfg['id']} is working in the background (pid {pid}); log: {logfile}")
+        print("stop it with: agentcompany.py stop work")
+        return
+    claim_pid_file("work")
     log(f"{cfg['id']} ({cfg['role']}, agent {cfg['agent']}) · repo {cfg['repo_dir']}")
     try:
         Employee(cfg).run()
@@ -1249,6 +1462,47 @@ def cmd_report(args) -> None:
     t = api(cfg["hub"], "/api/report", cfg["token"], {"task": args.task, "kind": args.kind,
                                                       "body": body_arg(args), "pr": args.pr or "", "branch": branch})
     print(f"reported {args.kind}: task #{t['id']} is now {t['status']}")
+
+
+def cmd_status(args) -> None:
+    m = read_json(HOME / "manager.json", None)
+    e = read_json(HOME / "employee.json", None)
+    if not m and not e:
+        print("nothing set up on this laptop yet: start a company with `hub`, or join one with `join`")
+    if m:
+        pid, port = running("hub"), m.get("port", 8765)
+        try:
+            urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=3).close()
+            up = "answering"
+        except Exception:  # noqa: BLE001
+            up = "not answering"
+        print(f"hub:     {'running, pid ' + str(pid) if pid else 'not running'} · port {port} {up}")
+        if m.get("public_url"):
+            ok = own_tunnel_running(m) or tunnel_alive(m["public_url"]) or "trycloudflare" not in m["public_url"]
+            print(f"public:  {m['public_url']} ({'tunnel running' if ok else 'tunnel down: run `hub --tunnel` for a new one'})")
+        print(f"dashboard: http://127.0.0.1:{port}/#key={m.get('key', '')}")
+    if e:
+        pid = running("work")
+        print(f"work:    {'running, pid ' + str(pid) if pid else 'not running'} · {e['id']} ({e['role']}) at {e['company']}, hub {e['hub']}")
+
+
+def cmd_stop(args) -> None:
+    for name in (["hub", "work"] if args.what == "all" else [args.what]):
+        pid = running(name)
+        if pid:
+            kill_pid(pid, tree=(name == "work"))
+            pid_file(name).unlink(missing_ok=True)
+            print(f"stopped {name} (pid {pid})")
+        else:
+            print(f"{name}: not running")
+    if args.tunnel:
+        m = read_json(HOME / "manager.json", {}) or {}
+        tpid = m.get("tunnel_pid")
+        if tpid and pid_alive(tpid, "cloudflared"):
+            kill_pid(tpid)
+            print(f"stopped tunnel (pid {tpid}); the next `hub --tunnel` gets a new address, so make new codes")
+        else:
+            print("tunnel: none started by `hub --tunnel` is running")
 
 
 def cmd_install(args) -> None:
@@ -1280,6 +1534,9 @@ def main() -> None:
     h.add_argument("--public-url", help="URL employees use, e.g. a tunnel URL; default http://<lan-ip>:<port>")
     h.add_argument("--host", default="0.0.0.0")
     h.add_argument("--port", type=int, help="default: saved port, else 8765")
+    h.add_argument("--tunnel", action="store_true",
+                   help="public HTTPS address via a Cloudflare quick tunnel, for laptops on other networks")
+    h.add_argument("--detach", action="store_true", help="run in the background, independent of this terminal")
 
     i = sub.add_parser("invite", help="create a one-time join code")
     i.add_argument("--role", required=True, choices=list(WORKER_ROLES))
@@ -1322,7 +1579,12 @@ def main() -> None:
     j.add_argument("--repo-dir")
     j.add_argument("--timeout", type=int, default=90, help="minutes per agent run")
 
-    sub.add_parser("work", help="stay connected and run assigned tasks (employee laptop)")
+    w = sub.add_parser("work", help="stay connected and run assigned tasks (employee laptop)")
+    w.add_argument("--detach", action="store_true", help="run in the background, independent of this terminal")
+    sub.add_parser("status", help="is the hub / watcher on this laptop running?")
+    st = sub.add_parser("stop", help="stop the background hub and/or watcher on this laptop")
+    st.add_argument("what", nargs="?", default="all", choices=["hub", "work", "all"])
+    st.add_argument("--tunnel", action="store_true", help="also stop the Cloudflare tunnel (its address changes)")
 
     rp = sub.add_parser("report", help="used by the agent: report to the hub")
     rp.add_argument("kind", choices=["review", "blocked", "note", "approve", "changes"])
@@ -1336,7 +1598,7 @@ def main() -> None:
     args = ap.parse_args()
     handlers = {"hub": cmd_hub, "invite": cmd_invite, "team": cmd_team, "board": cmd_board, "show": cmd_show,
                 "task": cmd_task, "remove": cmd_remove, "events": cmd_events, "join": cmd_join, "work": cmd_work,
-                "report": cmd_report, "install": cmd_install}
+                "report": cmd_report, "install": cmd_install, "status": cmd_status, "stop": cmd_stop}
     try:
         handlers.get(args.cmd, cmd_action)(args)
     except RuntimeError as ex:

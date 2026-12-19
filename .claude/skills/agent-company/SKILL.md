@@ -42,5 +42,4 @@ The hub hands out tasks that run an agent with write access on other laptops.
 Treat the manager key and join codes like passwords: they are in
 `~/.agentcompany/` and the dashboard URL. Do not paste them into issues,
 commits or public chats. The hub uses plain HTTP, so on networks you do not
-trust, put it behind an HTTPS tunnel and pass `--public-url` (see
-manager.md).
+trust, start it with `--tunnel` for an HTTPS address (see manager.md).

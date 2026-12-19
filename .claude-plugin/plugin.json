@@ -1,0 +1,11 @@
+{
+  "name": "agent-company",
+  "version": "1.1.0",
+  "description": "Run several laptops as one company of AI agents: a manager hub with a live dashboard, one-time join codes, and tasks pushed to senior, ML and junior engineer laptops running Claude Code, Codex, Gemini or Aider. Works across networks through a built-in Cloudflare tunnel.",
+  "author": { "name": "FrustratedBoy420", "url": "https://github.com/FrustratedBoy420" },
+  "homepage": "https://github.com/FrustratedBoy420/agent-company",
+  "repository": "https://github.com/FrustratedBoy420/agent-company",
+  "license": "MIT",
+  "keywords": ["multi-agent", "orchestration", "team", "dashboard", "codex", "claude-code", "skills"],
+  "skills": ["./.claude/skills/"]
+}

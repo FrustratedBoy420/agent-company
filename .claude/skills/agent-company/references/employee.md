@@ -27,19 +27,23 @@ network; the manager can set up a tunnel.
 
 ## Work
 
-Start the watcher as a **background** process. It must keep running:
+Start the watcher in the background. `--detach` keeps it running after this
+session ends:
 
 ```bash
-AC work
+AC work --detach
 ```
 
-It reconnects by itself if the network drops. Tell the user:
+If a watcher already runs on this laptop, the command says so; never start a
+second one. It reconnects by itself if the network drops. Run `join` and
+`work` from a normal shell: a sandboxed agent session (for example Codex's
+default sandbox) cannot reach the hub. Tell the user:
 - this laptop now takes tasks the moment the manager assigns them,
 - each task runs in its own worktree next to the repo, so the user's own
   checkout stays untouched,
 - logs and prompts are in `~/.agentcompany/logs/`,
-- stop with Ctrl+C or by stopping the background task. A task cut off this
-  way is reported as failed when the watcher reconnects.
+- `AC status` shows whether the watcher runs; `AC stop work` stops it. A
+  task cut off this way is reported as failed.
 
 ## Questions the user may ask here
 

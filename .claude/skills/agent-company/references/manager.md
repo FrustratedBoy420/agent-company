@@ -9,18 +9,22 @@ review, report. `AC` below means `python <skill-dir>/scripts/agentcompany.py`.
    - company name (default "Agent Company"),
    - the git URL employees should clone. Check with `git remote get-url origin`
      in the user's repo first.
-2. Start the hub as a **background** process. It must keep running:
+2. Start the hub. `--detach` puts it in the background, where it keeps
+   running after this session ends:
    ```bash
-   AC hub --company "Acme AI" --repo-url https://github.com/acme/app.git
+   AC hub --detach --company "Acme AI" --repo-url https://github.com/acme/app.git
    ```
    Settings are saved in `~/.agentcompany/manager.json`. Later restarts need
-   only `AC hub`.
+   only `AC hub --detach`. If a hub already runs, the command prints its
+   links instead. `AC status` shows what runs; `AC stop hub` stops it.
 3. From the hub output, give the user the dashboard link
    (`http://127.0.0.1:8765/#key=…`) and tell them to open it.
-4. Laptops on another network cannot reach a LAN address. Then suggest an
-   HTTPS tunnel, for example `cloudflared tunnel --url http://localhost:8765`,
-   and restart the hub with `--public-url https://<tunnel-host>`. Join codes
-   carry the hub address, so make new codes after you change it.
+4. If any laptop is on another network, add `--tunnel` (ask the user if you
+   cannot tell). The hub then starts a Cloudflare quick tunnel and its HTTPS
+   address goes into every join code. If `cloudflared` is missing, the command
+   prints how to install it. The tunnel keeps its address across hub restarts.
+   Do not run `stop --tunnel` unless the user asks: the address changes and
+   every employee must join again.
 5. Start live events in the background, so blocked tasks and finished work
    reach you at once:
    ```bash

@@ -1,0 +1,15 @@
+{
+  "name": "agent-company",
+  "owner": { "name": "FrustratedBoy420", "url": "https://github.com/FrustratedBoy420" },
+  "metadata": {
+    "description": "agent-company: run several laptops as one company of AI agents."
+  },
+  "plugins": [
+    {
+      "name": "agent-company",
+      "source": "./",
+      "description": "Manager hub + dashboard, join codes, and tasks pushed to engineer laptops running any coding agent.",
+      "category": "productivity"
+    }
+  ]
+}

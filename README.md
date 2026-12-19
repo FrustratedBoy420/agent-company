@@ -85,15 +85,28 @@ moment its dependencies are done.
 You need Python 3.9+ and git on every laptop. Employee laptops also need their
 agent CLI installed and logged in, and push access to the project repo.
 
-### 1. Install the skill (every laptop)
+### 1. Install (every laptop)
+
+**Claude Code**, one command (Claude Code 2.1.275+):
+
+```text
+/plugin install agent-company --marketplace FrustratedBoy420/agent-company
+```
+
+On older versions: `/plugin marketplace add FrustratedBoy420/agent-company`,
+then `/plugin install agent-company@agent-company`. From a shell:
+`claude plugin install agent-company --marketplace FrustratedBoy420/agent-company`.
+
+**Codex, Gemini CLI, Cursor, Aider or no agent at all:**
 
 ```bash
 git clone https://github.com/FrustratedBoy420/agent-company
 python agent-company/.claude/skills/agent-company/scripts/agentcompany.py install
 ```
 
-This copies the skill to `~/.claude/skills/agent-company`. Restart Claude Code
-after installing. Other agents: see [Works with](#works-with).
+`install` copies the skill to `~/.claude/skills/agent-company`. Agents other
+than Claude Code can also work from the clone: [`AGENTS.md`](AGENTS.md) tells
+them what to do.
 
 ### 2. Start the company (manager laptop)
 
@@ -104,9 +117,15 @@ Tell your agent:
 Or run it yourself:
 
 ```bash
-python ~/.claude/skills/agent-company/scripts/agentcompany.py hub \
+python ~/.claude/skills/agent-company/scripts/agentcompany.py hub --detach --tunnel \
   --company "Nimbus Labs" --repo-url https://github.com/me/my-app.git
 ```
+
+- `--detach` runs the hub in the background. It keeps running when the
+  terminal or agent session closes. Check it with `status`, stop it with `stop`.
+- `--tunnel` gives the hub a public HTTPS address through a free Cloudflare
+  quick tunnel, so laptops on any network can join. It needs
+  [`cloudflared`](#networking). Leave it out if every laptop is on one Wi-Fi.
 
 Open the printed dashboard link (`http://127.0.0.1:8765/#key=…`).
 
@@ -121,8 +140,11 @@ Or:
 
 ```bash
 python ~/.claude/skills/agent-company/scripts/agentcompany.py join AC1-eyJ1Ijoi… --agent codex
-python ~/.claude/skills/agent-company/scripts/agentcompany.py work
+python ~/.claude/skills/agent-company/scripts/agentcompany.py work --detach
 ```
+
+Run `join` and `work` from a normal terminal, not from inside a sandboxed
+agent session: the Codex sandbox, for example, blocks the network.
 
 The laptop clones the repo and waits for work. Nobody needs to touch it again.
 
@@ -185,7 +207,7 @@ can also run it by hand.
 
 | Where    | Command                                                        | What it does                                    |
 |----------|----------------------------------------------------------------|-------------------------------------------------|
-| manager  | `AC hub [--company] [--repo-url] [--public-url] [--port]`      | Start hub and dashboard (keeps running)         |
+| manager  | `AC hub [--detach] [--tunnel] [--company] [--repo-url] [--public-url] [--port]` | Start hub and dashboard. `--detach`: background; `--tunnel`: public HTTPS address |
 | manager  | `AC invite --role senior-engineer --name Asha [--reports-to]`  | One-time join code, valid 24 h                  |
 | manager  | `AC task --to senior-1 --title … --body-file f.md [--depends 1] [--reviewer senior-1] [--held]` | Assign a task, pushed instantly |
 | manager  | `AC answer \| approve \| changes \| ready \| cancel <id> [--body …]` | Act on a task                              |
@@ -194,7 +216,9 @@ can also run it by hand.
 | manager  | `AC events --follow --actionable`                              | Live stream of events that need the manager     |
 | manager  | `AC remove <employee>`                                         | Fire an employee; their token stops working     |
 | employee | `AC join AC1-… --agent codex [--repo-dir PATH] [--timeout 90]` | Join the company                                |
-| employee | `AC work`                                                      | Stay connected and run tasks (keeps running)    |
+| employee | `AC work [--detach]`                                           | Stay connected and run tasks                    |
+| any      | `AC status`                                                    | Is the hub / watcher on this laptop running?    |
+| any      | `AC stop [hub \| work \| all] [--tunnel]`                       | Stop background processes (and the tunnel)      |
 | agent    | `AC report review \| blocked \| note \| approve \| changes --task <id>` | Used by the agent to report back      |
 | any      | `AC install`                                                   | Copy the skill to `~/.claude/skills/`           |
 
@@ -202,12 +226,15 @@ can also run it by hand.
 
 - **Same Wi-Fi or office LAN:** works as is. Allow Python through the manager
   laptop's firewall when the OS asks.
-- **Different places:** expose the hub through an HTTPS tunnel, then generate
-  fresh codes:
-  ```bash
-  cloudflared tunnel --url http://localhost:8765
-  AC hub --public-url https://<your-tunnel>.trycloudflare.com
-  ```
+- **Different places:** start the hub with `--tunnel`. It runs a free
+  Cloudflare quick tunnel and puts its HTTPS address in every join code. No
+  account, router or firewall setup. Install `cloudflared` once:
+  `winget install --id Cloudflare.cloudflared` (Windows),
+  `brew install cloudflared` (macOS), or a package from
+  [Cloudflare's downloads page](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/) (Linux).
+  The tunnel keeps its address across hub restarts. It gets a new address only
+  after it stops (`stop --tunnel` or a reboot); then make new codes.
+  Your own tunnel or domain works too: `AC hub --public-url https://…`.
   Employees long-poll the hub (`/api/poll`), so tasks get through tunnels and
   proxies that buffer streamed responses, Cloudflare quick tunnels included.
 - Employees reconnect by themselves after network drops. A job running during
@@ -238,6 +265,7 @@ This tool lets one machine start coding agents on others. Treat it like CI.
 ## Project layout
 
 ```
+.claude-plugin/                 plugin.json + marketplace.json: makes `/plugin install` work
 .claude/skills/agent-company/
 ├── SKILL.md                    entry point: manager or employee?
 ├── references/
