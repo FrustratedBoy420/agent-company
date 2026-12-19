@@ -533,7 +533,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(html)
             elif path == "/api/health":
-                self.send_json(200, {"ok": True, "company": self.hub.cfg.get("company")})
+                # has_repo_url lets `join` check its repo setup before it spends the one-time code.
+                self.send_json(200, {"ok": True, "company": self.hub.cfg.get("company"),
+                                     "has_repo_url": bool(self.hub.cfg.get("repo_url"))})
             elif path == "/api/state":
                 if not self.is_admin():
                     return self.send_json(401, {"error": "manager key required"})
@@ -854,25 +856,37 @@ def cmd_join(args) -> None:
         die(f"unknown agent '{agent}'. Known: {', '.join(agents)} (add more in {HOME / 'agents.json'})")
     if not shutil.which(agents[agent]["cmd"][0]):
         print(f"warning: '{agents[agent]['cmd'][0]}' is not on PATH yet; install it before `work`", file=sys.stderr)
-    r = api(hub, "/api/join", body={"code": code, "agent": agent, "host": socket.gethostname()})
     repo_dir = Path(args.repo_dir).expanduser().resolve() if args.repo_dir else None
+    is_clone = bool(repo_dir and (repo_dir / ".git").exists())
+
+    # Check the repo setup BEFORE /api/join: the code works once, so failing after it would
+    # leave the hub with an employee whose token this laptop never saved.
+    health = api(hub, "/api/health")
+    if "has_repo_url" in health and not health["has_repo_url"] and not is_clone:
+        die("the manager set no repo URL, so pass --repo-dir <path to an existing git clone>"
+            + (f" ({repo_dir} is not a git clone)" if repo_dir else "") + ". Your code was not used.")
+
+    r = api(hub, "/api/join", body={"code": code, "agent": agent, "host": socket.gethostname()})
     if not repo_dir:
-        if not r.get("repo_url"):
-            die("manager set no repo URL: rerun join with --repo-dir <path to your clone>")
+        if not r.get("repo_url"):  # only reachable with an older hub that hides has_repo_url
+            die("joined, but the manager set no repo URL: rerun with --repo-dir after asking for a new code")
         name = re.sub(r"\.git$", "", r["repo_url"].rstrip("/").split("/")[-1])
         repo_dir = Path.home() / "agentcompany" / name
-    if not (repo_dir / ".git").exists():
-        if not r.get("repo_url"):
-            die(f"{repo_dir} is not a git clone")
-        log(f"cloning {r['repo_url']} -> {repo_dir}")
-        repo_dir.parent.mkdir(parents=True, exist_ok=True)
-        run(["git", "clone", r["repo_url"], str(repo_dir)])
     cfg = {"hub": hub, "id": r["id"], "token": r["token"], "name": r["name"], "role": r["role"],
            "reports_to": r["reports_to"], "company": r["company"], "agent": agent,
            "repo_dir": str(repo_dir), "default_branch": r.get("default_branch", "main"),
            "task_timeout_minutes": args.timeout}
-    write_private(HOME / "employee.json", cfg)
+    write_private(HOME / "employee.json", cfg)  # save the token first; nothing below can lose it
     print(f"Joined {r['company']} as {r['id']} ({r['role']}, reports to {r['reports_to']}).")
+    if not (repo_dir / ".git").exists():
+        if not r.get("repo_url"):
+            die(f"{repo_dir} is not a git clone. Clone the repo there, then run `work`.")
+        log(f"cloning {r['repo_url']} -> {repo_dir}")
+        repo_dir.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            run(["git", "clone", r["repo_url"], str(repo_dir)])
+        except RuntimeError as e:
+            die(f"clone failed ({e}). You are still joined: clone {r['repo_url']} into {repo_dir}, then run `work`.")
     print("Start working: python agentcompany.py work")
 
 
