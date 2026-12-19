@@ -63,7 +63,10 @@ DEFAULT_AGENTS = {
                        "Bash(git:*)", "Bash(gh:*)", "Bash(python:*)", "Bash(python3:*)", "Bash(py:*)",
                        "Bash(pip:*)", "Bash(npm:*)", "Bash(npx:*)", "Bash(pytest:*)",
                        "Read", "Edit", "Write", "Glob", "Grep"], "prompt_via": "stdin"},
-    "codex": {"cmd": ["codex", "exec", "--full-auto", "-"], "prompt_via": "stdin"},
+    # Codex's workspace sandbox blocks network and writes outside the worktree, so the agent
+    # could not commit (git data lives in the main repo's .git), push, or report to the hub.
+    # Full access is needed for unattended tasks; use it only on laptops you trust.
+    "codex": {"cmd": ["codex", "exec", "--sandbox", "danger-full-access", "-"], "prompt_via": "stdin"},
     "gemini": {"cmd": ["gemini", "--yolo", "-p", "{prompt}"], "prompt_via": "arg"},
     "aider": {"cmd": ["aider", "--yes-always", "--message-file", "{prompt_file}"], "prompt_via": "file"},
 }
