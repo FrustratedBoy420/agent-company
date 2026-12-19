@@ -42,10 +42,9 @@ flowchart LR
         M["Manager agent<br/>(Claude Code, Codex, ...)"] -- CLI --> H[("Hub<br/>tasks · events<br/>dashboard :8765")]
     end
 
-    H -- "push (SSE)" --> S["Laptop 2<br/>senior-1 · Claude"]
-    H -- "push (SSE)" --> ML["Laptop 3<br/>ml-1 · Codex"]
-    H -- "push (SSE)" --> J["Laptop 4<br/>junior-1 · Gemini"]
-    S & ML & J -- "report: review / blocked" --> H
+    H <-- "tasks pushed · reports back" --> S["Laptop 2<br/>senior-1 · Claude"]
+    H <-- "tasks pushed · reports back" --> ML["Laptop 3<br/>ml-1 · Codex"]
+    H <-- "tasks pushed · reports back" --> J["Laptop 4<br/>junior-1 · Gemini"]
     S & ML & J -- "branches, PRs" --> G[(Shared git remote)]
 ```
 
