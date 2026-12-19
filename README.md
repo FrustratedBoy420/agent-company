@@ -153,7 +153,7 @@ live feed, and hiring. Light and dark follow your system. Force one with
 | Agent        | `--agent` | Models                         | Default command                                      |
 |--------------|-----------|--------------------------------|------------------------------------------------------|
 | Claude Code  | `claude`  | Claude                         | `claude -p --permission-mode acceptEdits --allowedTools …` |
-| OpenAI Codex | `codex`   | OpenAI (GPT / o-series)        | `codex exec --full-auto -`                           |
+| OpenAI Codex | `codex`   | OpenAI (GPT / o-series)        | `codex exec --sandbox danger-full-access -` ([why](#security)) |
 | Gemini CLI   | `gemini`  | Gemini                         | `gemini --yolo -p {prompt}`                          |
 | Aider        | `aider`   | OpenAI, Anthropic, local, ...  | `aider --yes-always --message-file {prompt_file}`    |
 | Anything     | your name | any                            | define it in `~/.agentcompany/agents.json`           |
@@ -163,7 +163,7 @@ Aider and Ollama:
 
 ```json
 {
-  "codex-gpt5": { "cmd": ["codex", "exec", "--full-auto", "-m", "gpt-5", "-"], "prompt_via": "stdin" },
+  "codex-gpt5": { "cmd": ["codex", "exec", "--sandbox", "danger-full-access", "-m", "gpt-5", "-"], "prompt_via": "stdin" },
   "local":      { "cmd": ["aider", "--model", "ollama/qwen2.5-coder", "--yes-always",
                           "--message-file", "{prompt_file}"], "prompt_via": "file" }
 }
@@ -223,6 +223,13 @@ This tool lets one machine start coding agents on others. Treat it like CI.
   in the laptop owner's checkout, with a timeout (90 minutes by default).
 - **Least privilege:** the default Claude command allows git, gh, Python, npm,
   pytest and file edits only. Avoid blanket bypass flags where you can.
+- **Codex runs with full access.** Codex's workspace sandbox blocks network
+  access and writes outside the task folder. An unattended task then cannot
+  commit (a worktree's git data lives in the main repo's `.git`), push, or
+  report to the hub. So the default Codex command uses
+  `--sandbox danger-full-access`. Only join laptops you trust with Codex, or
+  override the command in `~/.agentcompany/agents.json` with a tighter
+  sandbox your Codex version supports.
 - **Humans merge.** Agents push branches and open PRs. They never merge.
 
 ## Project layout
