@@ -136,6 +136,14 @@ create table if not exists events(id integer primary key autoincrement, ts real,
 """
 
 
+class WatcherBusy(Exception):
+    """Another watcher for this employee is connected and running a task."""
+
+    def __init__(self, task: int):
+        super().__init__(f"busy with task #{task}")
+        self.task = task
+
+
 class Hub:
     def __init__(self, cfg: dict, db_path: Path):
         self.cfg = cfg
@@ -445,6 +453,12 @@ class Hub:
         chan: queue.Queue = queue.Queue()
         with self.lock:
             old = self.streams.get(eid)
+            running = self.q("select id from tasks where job_lock=?", eid)
+            if old and running and str(running[0]["id"]) != (busy_task or ""):
+                # A second watcher for the same employee while the first one runs a task:
+                # refuse the newcomer instead of kicking the busy one off (which killed its task).
+                # A watcher reconnecting after a network drop sends X-Busy-Task and gets through.
+                raise WatcherBusy(running[0]["id"])
             if old:
                 old.put(("close", {"reason": "replaced"}))
             self.streams[eid] = chan
@@ -619,8 +633,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.hub.watchers.discard(chan)
 
     def stream(self, eid: str) -> None:
+        try:
+            chan = self.hub.connect(eid, self.headers.get("X-Busy-Task", ""))
+        except WatcherBusy as e:
+            return self.send_json(409, {"error": f"another watcher for {eid} is running task #{e.task}",
+                                        "task": e.task})
         self.sse_open()
-        chan = self.hub.connect(eid, self.headers.get("X-Busy-Task", ""))
         try:
             self.sse("hello", {"id": eid})
             while True:
@@ -944,6 +962,15 @@ class Employee:
                 if e.code == 401:
                     log("hub no longer knows this laptop: ask the manager for a new invite and join again")
                     os._exit(2)
+                if e.code == 409:
+                    try:
+                        task = json.loads(e.read()).get("task")
+                    except Exception:  # noqa: BLE001
+                        task = "?"
+                    log(f"another `work` for {self.id} is running task #{task}. If that one is a duplicate, "
+                        "stop THIS one (Ctrl+C). Waiting; this one takes over when the other is idle.")
+                    time.sleep(15)
+                    continue
                 log(f"hub error {e.code}; retry in {backoff}s")
             except Exception as e:  # noqa: BLE001
                 log(f"disconnected ({e.__class__.__name__}); retry in {backoff}s")
