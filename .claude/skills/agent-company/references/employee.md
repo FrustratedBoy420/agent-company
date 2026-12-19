@@ -12,6 +12,8 @@ watcher receives tasks from the hub and runs this laptop's agent on each one.
    in. The watcher cannot answer a login prompt.
 2. Check `git --version`. Check git push access to the company repo if the
    user knows it. Without push access every task fails at hand-in.
+   Tasks that add or change files in `.github/workflows/` also need the
+   `workflow` scope on the GitHub login: `gh auth refresh -s workflow`.
 3. Join:
    ```bash
    AC join AC1-xxxx --agent claude

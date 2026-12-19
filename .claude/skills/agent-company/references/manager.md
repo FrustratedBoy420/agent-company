@@ -120,5 +120,6 @@ Needs you: merge w/senior-1/1-scoring-api. Blocked: none.
 ## Other commands
 
 `AC board` (tasks by status), `AC events` (recent), `AC reassign <n> --to <id>`,
+`AC reviewer <n> --to <id|manager>` (change who reviews a task),
 `AC cancel <n>` (also stops a running agent), `AC ready <n>` (release a held or
 blocked task), `AC remove <id>` (fire an employee; their token stops working).
