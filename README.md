@@ -24,8 +24,9 @@ task to the right laptop the moment it is assigned.
   work before you hear the verdict.
 - **Join with a code.** The dashboard makes a one-time code. On a new laptop,
   say *"join the company with code AC1-…"*, and that laptop is on the team.
-- **No polling.** Every employee keeps one open connection to the hub. A task
-  is pushed the instant it is assigned (0.3 ms inside the hub in tests).
+- **Instant hand-off.** Every employee keeps a long poll waiting at the hub.
+  A task goes out the moment it is assigned, even across networks and
+  through tunnels (about 2 s from assign to agent start through Cloudflare).
 - **Any model, any OS.** Each laptop picks its own agent: Claude Code, OpenAI
   Codex, Gemini CLI, Aider, or any CLI with a headless mode. Windows, macOS
   and Linux.
@@ -207,8 +208,10 @@ can also run it by hand.
   cloudflared tunnel --url http://localhost:8765
   AC hub --public-url https://<your-tunnel>.trycloudflare.com
   ```
+  Employees long-poll the hub (`/api/poll`), so tasks get through tunnels and
+  proxies that buffer streamed responses, Cloudflare quick tunnels included.
 - Employees reconnect by themselves after network drops. A job running during
-  a drop keeps running.
+  a drop keeps running, and a message lost in a drop is sent again.
 
 ## Security
 

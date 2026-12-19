@@ -48,11 +48,16 @@ import urllib.request
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlencode, urlparse
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
 HOME = Path(os.environ.get("AGENTCOMPANY_HOME") or (Path.home() / ".agentcompany"))
 WORKER_ROLES = {"senior-engineer": "senior", "ml-engineer": "ml", "junior-engineer": "junior"}
+# Workers long-poll /api/poll instead of holding one stream open: Cloudflare quick tunnels
+# (and some proxies) buffer streamed responses until they end, so a held-open stream never
+# delivers tasks across networks. A long poll is a complete response, which every proxy passes on.
+POLL_WAIT = 25     # seconds the hub holds a poll open when nothing is queued
+POLL_EXPIRY = 40   # a poll session not seen for this long counts as disconnected
 STATUSES = ["held", "ready", "claimed", "blocked", "review", "changes", "done", "cancelled"]
 ACTIONABLE = {"BLOCKED", "REVIEW", "FAILED", "APPROVED", "CHANGES", "JOINED", "ESCALATED"}
 INVITE_TTL = 24 * 3600
@@ -155,6 +160,8 @@ class Hub:
         self.lock = threading.RLock()
         self.streams: dict[str, queue.Queue] = {}   # employee id -> job channel
         self.watchers: set[queue.Queue] = set()     # dashboards and `events --follow`
+        self.polls: dict[str, dict] = {}            # poll session id -> {eid, chan, buf, seq, seen}
+        threading.Thread(target=self.expire_polls, daemon=True).start()
 
     # ---- reads
 
@@ -470,6 +477,56 @@ class Hub:
         self.dispatch()
         return chan
 
+    def poll(self, eid: str, sid: str, after: int, busy_task: str, wait: float) -> dict:
+        """One long poll. Returns every event after `after`, waiting up to `wait` s for one.
+
+        Events stay in the session buffer until a later poll acknowledges them with `after`,
+        so a reply lost on the way (tunnel hiccup, laptop sleep) is simply sent again.
+        """
+        with self.lock:
+            s = self.polls.get(sid)
+            if not s or s["eid"] != eid:
+                chan = self.connect(eid, busy_task)  # may raise WatcherBusy
+                sid, after = secrets.token_urlsafe(12), 0
+                s = self.polls[sid] = {"eid": eid, "chan": chan, "buf": [], "seq": 0, "seen": time.time()}
+                self.queue_poll(s, "hello", {"id": eid})
+            s["seen"] = time.time()
+            s["buf"] = [b for b in s["buf"] if b[0] > after]
+            self.drain_poll(s)
+            ready = bool(s["buf"])
+        if not ready and wait > 0:
+            try:
+                item = s["chan"].get(timeout=wait)
+            except queue.Empty:
+                item = None
+            with self.lock:
+                if item:
+                    self.queue_poll(s, *item)
+                self.drain_poll(s)
+        with self.lock:
+            s["seen"] = time.time()
+            return {"session": sid, "events": [list(b) for b in s["buf"] if b[0] > after]}
+
+    def queue_poll(self, s: dict, kind: str, data) -> None:
+        s["seq"] += 1
+        s["buf"].append((s["seq"], kind, data))
+
+    def drain_poll(self, s: dict) -> None:
+        while True:
+            try:
+                self.queue_poll(s, *s["chan"].get_nowait())
+            except queue.Empty:
+                return
+
+    def expire_polls(self) -> None:
+        while True:
+            time.sleep(5)
+            with self.lock:
+                stale = [k for k, s in self.polls.items() if time.time() - s["seen"] > POLL_EXPIRY]
+                for k in stale:
+                    s = self.polls.pop(k)
+                    self.disconnect(s["eid"], s["chan"])
+
     def disconnect(self, eid: str, chan: queue.Queue) -> None:
         with self.lock:
             if self.streams.get(eid) is chan:
@@ -558,7 +615,20 @@ class Handler(BaseHTTPRequestHandler):
                 if not self.is_admin():
                     return self.send_json(401, {"error": "manager key required"})
                 self.watch()
-            elif path == "/api/stream":
+            elif path == "/api/poll":
+                me = self.hub.worker_by_token(self.token())
+                if not me:
+                    return self.send_json(401, {"error": "unknown employee token; join again"})
+                qs = parse_qs(urlparse(self.path).query)
+                try:
+                    r = self.hub.poll(me["id"], qs.get("session", [""])[0], int(qs.get("after", ["0"])[0] or 0),
+                                      self.headers.get("X-Busy-Task", ""),
+                                      min(max(float(qs.get("wait", [POLL_WAIT])[0]), 0), POLL_WAIT))
+                except WatcherBusy as e:
+                    return self.send_json(409, {"error": f"another watcher for {me['id']} is running task #{e.task}",
+                                                "task": e.task})
+                self.send_json(200, r)
+            elif path == "/api/stream":  # kept for watchers older than /api/poll
                 me = self.hub.worker_by_token(self.token())
                 if not me:
                     return self.send_json(401, {"error": "unknown employee token; join again"})
@@ -936,7 +1006,66 @@ class Employee:
         self.cancel = threading.Event()
 
     # -- push channel
+    def handle(self, kind: str, data) -> None:
+        if kind == "job":
+            self.jobs.put(data)
+        elif kind == "cancel" and data.get("task") == self.current:
+            log(f"#{self.current} cancelled by manager")
+            self.cancel.set()
+        elif kind == "close":
+            if data.get("reason") == "replaced":
+                log(f"another watcher connected as {self.id}; this one stops. Run only one `work` per employee.")
+            else:
+                log("the manager removed this employee; ask for a new invite to rejoin")
+            os._exit(3)
+
+    def busy(self, e: urllib.error.HTTPError) -> None:
+        try:
+            task = json.loads(e.read()).get("task")
+        except Exception:  # noqa: BLE001
+            task = "?"
+        log(f"another `work` for {self.id} is running task #{task}. If that one is a duplicate, "
+            "stop THIS one (Ctrl+C). Waiting; this one takes over when the other is idle.")
+
     def reader(self) -> None:
+        """Long-poll the hub. Works through tunnels and proxies that buffer streams."""
+        backoff, sid, after = 1, "", 0
+        base = self.cfg["hub"].rstrip("/") + "/api/poll?"
+        while True:
+            try:
+                req = urllib.request.Request(base + urlencode({"session": sid, "after": after, "wait": POLL_WAIT}),
+                                             headers={"Authorization": f"Bearer {self.cfg['token']}",
+                                                      "X-Busy-Task": str(self.current or "")})
+                with urllib.request.urlopen(req, timeout=POLL_WAIT + 20) as resp:
+                    r = json.loads(resp.read())
+                if r["session"] != sid:
+                    sid, after = r["session"], 0
+                    log(f"connected to {self.cfg['company']} hub as {self.id}; waiting for work")
+                backoff = 1
+                for seq, kind, data in r["events"]:
+                    if seq > after:
+                        after = seq
+                        self.handle(kind, data)
+                continue
+            except urllib.error.HTTPError as e:
+                if e.code == 401:
+                    log("hub no longer knows this laptop: ask the manager for a new invite and join again")
+                    os._exit(2)
+                if e.code == 404:
+                    log("hub is older than long-poll support; using its stream instead")
+                    return self.stream_reader()
+                if e.code == 409:
+                    self.busy(e)
+                    time.sleep(15)
+                    continue
+                log(f"hub error {e.code}; retry in {backoff}s")
+            except Exception as e:  # noqa: BLE001
+                log(f"disconnected ({e.__class__.__name__}); retry in {backoff}s")
+            time.sleep(backoff)
+            backoff = min(backoff * 2, 15)
+
+    def stream_reader(self) -> None:
+        """Held-open stream, for hubs without /api/poll. Does not work through Cloudflare quick tunnels."""
         backoff = 1
         while True:
             try:
@@ -947,28 +1076,13 @@ class Employee:
                     log(f"connected to {self.cfg['company']} hub as {self.id}; waiting for work")
                     backoff = 1
                     for kind, data in sse_events(resp):
-                        if kind == "job":
-                            self.jobs.put(data)
-                        elif kind == "cancel" and data.get("task") == self.current:
-                            log(f"#{self.current} cancelled by manager")
-                            self.cancel.set()
-                        elif kind == "close":
-                            if data.get("reason") == "replaced":
-                                log(f"another watcher connected as {self.id}; this one stops. Run only one `work` per employee.")
-                            else:
-                                log("the manager removed this employee; ask for a new invite to rejoin")
-                            os._exit(3)
+                        self.handle(kind, data)
             except urllib.error.HTTPError as e:
                 if e.code == 401:
                     log("hub no longer knows this laptop: ask the manager for a new invite and join again")
                     os._exit(2)
                 if e.code == 409:
-                    try:
-                        task = json.loads(e.read()).get("task")
-                    except Exception:  # noqa: BLE001
-                        task = "?"
-                    log(f"another `work` for {self.id} is running task #{task}. If that one is a duplicate, "
-                        "stop THIS one (Ctrl+C). Waiting; this one takes over when the other is idle.")
+                    self.busy(e)
                     time.sleep(15)
                     continue
                 log(f"hub error {e.code}; retry in {backoff}s")
