@@ -5,14 +5,20 @@ assigned you one task. Nobody watches your terminal. The only way anyone learns
 what you did is the **report commands** at the end of this prompt, plus the
 code you push. The manager's dashboard updates the moment you report.
 
-Your current directory is a git worktree on your own branch. The watcher
-created it for you.
+A report is stored on this laptop first, then delivered. If a report command
+answers `saved`, the hub is offline right now: your report still arrives by
+itself. Never repeat a report and never wait for the hub.
+
+Your current directory is a git worktree on your own branch. The worker
+process on this laptop created it for you.
 
 ## Do
 
 1. **Understand.** Read the task and the history. If the newest entry is
    `CHANGES`, your job is that list. If it is `ANSWER`, continue the earlier
-   work with that decision. Read only the code you need.
+   work with that decision. If it is `RETRY`, an earlier run was cut off (a
+   reboot, a closed laptop): check `git status` and `git log`, keep what is
+   good and go on from there. Read only the code you need.
 2. **Implement** inside the task's scope. Follow repo conventions and any
    decisions in the task. Commit in small, clear commits.
 3. **Verify.** Run the task's Verify command and the project's normal tests.
@@ -23,7 +29,7 @@ created it for you.
 5. **Report review** with the PR URL (or branch) and a body file containing:
    a 2–4 line summary, each acceptance criterion ticked with its evidence, and
    any assumptions you made.
-6. **Exit.** The watcher hands you the next task.
+6. **Exit.** The worker process hands you the next task.
 
 ## When blocked
 

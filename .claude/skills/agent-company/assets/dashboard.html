@@ -79,10 +79,10 @@ main>*{min-width:0}
 .feed li{padding:7px 0;border-bottom:1px solid var(--line);font-size:12.5px}
 .feed li:last-child{border-bottom:0}
 .k{display:inline-block;font-size:10.5px;font-weight:650;letter-spacing:.03em;padding:1px 6px;border-radius:4px;margin-right:4px;background:color-mix(in srgb,var(--muted) 15%,transparent);color:var(--muted)}
-.k.BLOCKED,.k.FAILED{background:color-mix(in srgb,var(--bad) 15%,transparent);color:var(--bad)}
+.k.BLOCKED,.k.FAILED,.k.LATE,.k.LOST{background:color-mix(in srgb,var(--bad) 15%,transparent);color:var(--bad)}
 .k.REVIEW,.k.REVIEWING{background:color-mix(in srgb,var(--info) 15%,transparent);color:var(--info)}
-.k.APPROVED,.k.JOINED{background:color-mix(in srgb,var(--ok) 15%,transparent);color:var(--ok)}
-.k.CLAIMED,.k.CHANGES,.k.ESCALATED{background:color-mix(in srgb,var(--warn) 18%,transparent);color:var(--warn)}
+.k.APPROVED,.k.JOINED,.k.RESUMED{background:color-mix(in srgb,var(--ok) 15%,transparent);color:var(--ok)}
+.k.CLAIMED,.k.CHANGES,.k.ESCALATED,.k.RETRY{background:color-mix(in srgb,var(--warn) 18%,transparent);color:var(--warn)}
 .feed .time{color:var(--muted);font-variant-numeric:tabular-nums;margin-right:4px}
 .feed .body{color:var(--muted);margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* invite */
@@ -91,6 +91,7 @@ label{font-size:12px;color:var(--muted);display:grid;gap:3px}
 input,select,button{font:inherit;color:inherit}
 input,select{border:1px solid var(--line);background:var(--bg);border-radius:7px;padding:7px 9px;width:100%}
 button.primary{background:var(--accent);color:#fff;border:0;border-radius:7px;padding:8px 12px;font-weight:600;cursor:pointer}
+.card .fix{margin-top:7px}
 button.ghost{background:none;border:1px solid var(--line);border-radius:7px;padding:5px 10px;cursor:pointer;font-size:12px}
 button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 .code{margin-top:12px;border:1px dashed var(--line);border-radius:8px;padding:10px}
@@ -153,13 +154,24 @@ const ROLE = {"senior-engineer":["Senior engineer","var(--senior)"],"ml-engineer
 const COLS = [["ready","Ready"],["claimed","Working"],["blocked","Blocked"],["review","In review"],["changes","Changes asked"],["done","Done"],["held","Held"]];
 let S = null, skew = 0;
 
-if (!key) { $("gate").hidden = false; } else { $("app").hidden = false; connect(); }
+// From another device, ask again and again: tunnels may hold a live stream back, and the key stays out of the address.
+if (!key) { $("gate").hidden = false; }
+else { $("app").hidden = false; ["127.0.0.1", "localhost"].includes(location.hostname) ? connect() : poll(); }
 
 function connect(){
   const es = new EventSource("/api/events?key=" + encodeURIComponent(key));
-  es.addEventListener("state", e => { const m = JSON.parse(e.data); S = m.state; skew = Date.now()/1000 - S.now; render(); setLive(true); });
+  es.addEventListener("state", e => show(JSON.parse(e.data)));
   es.onerror = () => { setLive(false); };
 }
+async function poll(){
+  try {
+    const r = await fetch("/api/state", {headers: {"Authorization": "Bearer " + key}});
+    if (!r.ok) throw new Error(r.statusText);
+    show(await r.json());
+  } catch { setLive(false); }
+  setTimeout(poll, 4000);
+}
+function show(state){ S = state; skew = Date.now()/1000 - S.now; render(); setLive(true); }
 function setLive(on){ $("live").classList.toggle("on", on); $("livetxt").textContent = on ? "live" : "reconnecting…"; }
 
 function initials(n){ return (n||"?").split(/\s+/).map(w=>w[0]).join("").slice(0,2).toUpperCase(); }
@@ -167,16 +179,20 @@ function ago(ts){ const s = Math.max(0, Math.floor(Date.now()/1000 - skew - ts))
 
 function card(e){
   const [label, color] = ROLE[e.role] || [e.role, "var(--muted)"];
-  let cls = "offline", txt = "offline";
+  let cls = "offline", txt = `offline for <span class="timer" data-since="${e.last_seen}">${ago(e.last_seen)}</span>`;
   if (e.online && e.job){ cls = e.job.type === "review" ? "reviewing" : "working";
     txt = `${cls === "reviewing" ? "Reviewing" : "Working on"} #${e.job.task} ${esc(e.job.title)} · <span class="timer" data-since="${e.job.since}">${ago(e.job.since)}</span>`; }
   else if (e.online) { cls = "idle"; txt = "idle, waiting for work"; }
-  else if (e.job) { txt = `offline (holds #${e.job.task})`; }
+  else if (e.needs_code) { txt = "must join again after the update"; }
+  else if (e.job) { txt += `, keeps #${e.job.task}`; }
+  const path = !e.online ? "not connected" : e.via.startsWith("https") ? "connected through the internet" : "connected on the local network";
+  const hint = e.caps.agent === false ? "agent CLI missing" : e.caps.workflow === false ? "cannot push workflow files" : "";
   return `<div class="card ${cls}">
     <button class="x" title="Remove ${esc(e.id)}" aria-label="Remove ${esc(e.id)}" data-remove="${esc(e.id)}">×</button>
     <div class="who"><div class="av" style="background:${color}">${esc(initials(e.name))}</div>
       <div style="min-width:0"><div class="name">${esc(e.name)}</div><div class="sub">${esc(label)} · ${esc(e.id)} · ${esc(e.agent)}</div></div></div>
-    <div class="st ${cls}"><span class="dot"></span><span class="txt">${txt}</span></div></div>`;
+    <div class="st ${cls}" title="${path}"><span class="dot"></span><span class="txt">${txt}</span></div>${hint ? `<div class="hint">${hint}</div>` : ""}
+    ${e.online ? "" : `<button class="ghost fix" data-rejoin="${esc(e.id)}">New code for ${esc(e.id)}</button>`}</div>`;
 }
 function tree(boss){
   const kids = S.employees.filter(e => (e.reports_to || "manager") === boss);
@@ -224,29 +240,39 @@ async function post(path, body){
   const r = await fetch(path, {method:"POST", headers:{"Content-Type":"application/json","Authorization":"Bearer "+key}, body: JSON.stringify(body)});
   const j = await r.json(); if (!r.ok) throw new Error(j.error || r.statusText); return j;
 }
-$("invite").addEventListener("submit", async ev => {
-  ev.preventDefault(); $("inviteErr").textContent = "";
+$("invite").addEventListener("submit", ev => {
+  ev.preventDefault();
   const f = new FormData(ev.target);
+  invite({name: f.get("name"), role: f.get("role"), reports_to: f.get("reports_to") || null});
+});
+async function invite(ask){
+  $("inviteErr").textContent = "";
   try {
-    const r = await post("/api/invites", {name: f.get("name"), role: f.get("role"), reports_to: f.get("reports_to") || null});
+    const r = await post("/api/invites", ask);
     const box = $("codeBox"); box.hidden = false;
-    box.innerHTML = `<div class="hint">${esc(r.name)} · ${esc(ROLE[r.role][0])} · reports to ${esc(r.reports_to)} · valid ${r.expires_in_hours}h, one use</div>
-      <div class="big">${esc(r.code)}</div>
+    const anywhere = r.hubs.some(h => h.startsWith("https://"));
+    box.innerHTML = `<div class="hint"><b>${r.rejoin ? `New code for ${esc(r.rejoin)}` : esc(r.name)}</b> · ${esc(ROLE[r.role][0])} · reports to ${esc(r.reports_to)} · valid ${r.expires_in_hours}h, one use · works ${anywhere ? "from any network" : "on this network only"}</div>
       <div class="join" id="joinStr">${esc(r.join)}</div>
       <button class="ghost" type="button" id="copyBtn">Copy join code</button>
-      <p class="hint">On the new laptop, tell Claude:<br><i>"join the company with code AC1-…"</i><br>or run <code>python agentcompany.py join &lt;code&gt; --agent claude</code></p>`;
+      <p class="hint">On the new laptop, tell Claude:<br><i>"join the company with code AC2-…"</i><br>or run <code>python agentcompany.py join &lt;code&gt; --agent claude</code></p>`;
     $("copyBtn").onclick = () => copy(r.join, $("copyBtn"));
+    box.scrollIntoView({block: "nearest"});
   } catch (e) { $("inviteErr").textContent = e.message; }
-});
+}
 function copy(text, btn){
   const done = () => { btn.textContent = "Copied"; setTimeout(() => btn.textContent = "Copy join code", 1500); };
   if (navigator.clipboard && isSecureContext) navigator.clipboard.writeText(text).then(done);
   else { const r = document.createRange(); r.selectNodeContents($("joinStr")); const s = getSelection(); s.removeAllRanges(); s.addRange(r); try { document.execCommand("copy"); done(); } catch {} }
 }
 $("org").addEventListener("click", async ev => {
-  const id = ev.target.dataset && ev.target.dataset.remove; if (!id) return;
+  const {remove: id, rejoin} = ev.target.dataset || {};
+  if (rejoin) return invite({rejoin});
+  if (!id) return;
   if (!confirm(`Remove ${id}? Their laptop disconnects and must join again with a new code.`)) return;
-  try { await post(`/api/employees/${encodeURIComponent(id)}/remove`, {}); } catch (e) { alert(e.message); }
+  try {
+    const r = await post(`/api/employees/${encodeURIComponent(id)}/remove`, {});
+    if (r.reassign.length) alert(`Reassign the tasks they still had: ${r.reassign.map(t => "#" + t).join(", ")}`);
+  } catch (e) { alert(e.message); }
 });
 </script>
 </body>

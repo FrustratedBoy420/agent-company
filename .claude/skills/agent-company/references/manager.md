@@ -14,26 +14,32 @@ review, report. `AC` below means `python <skill-dir>/scripts/agentcompany.py`.
    ```bash
    AC hub --detach --company "Acme AI" --repo-url https://github.com/acme/app.git
    ```
-   Settings are saved in `~/.agentcompany/manager.json`. Later restarts need
-   only `AC hub --detach`. If a hub already runs, the command prints its
-   links instead. `AC status` shows what runs; `AC stop hub` stops it.
+   Settings are saved in `~/.agentcompany/manager.json`, the tunnel choice
+   too. Later restarts need only `AC hub --detach`. If a hub already runs, the
+   command prints its links instead. `AC status` shows what runs;
+   `AC stop hub` stops it.
 3. From the hub output, give the user the dashboard link
    (`http://127.0.0.1:8765/#key=…`) and tell them to open it.
 4. If any laptop is on another network, add `--tunnel` (ask the user if you
    cannot tell). The hub then starts a Cloudflare quick tunnel and its HTTPS
    address goes into every join code. If `cloudflared` is missing, the command
-   prints how to install it. The tunnel keeps its address across hub restarts.
-   Do not run `stop --tunnel` unless the user asks: the address changes and
-   every employee must join again.
-5. Start live events in the background, so blocked tasks and finished work
+   prints how to install it. The hub restarts a tunnel that died. Its new
+   address reaches employees without new codes: the hub leaves it, encrypted,
+   in a hidden ref (`refs/agent-company/…`) of the company's git remote. Tell
+   the user about that push once; `--no-rendezvous` turns it off, and then a
+   new tunnel address needs new codes.
+5. Offer `AC autostart on`: without it, nothing comes back after a reboot.
+   Run it only after the user agrees.
+6. Start live events in the background, so blocked tasks and finished work
    reach you at once:
    ```bash
    AC events --follow --actionable
    ```
    Use the Monitor tool on this command if it is available. Otherwise run it in
    the background and read its output when you are woken. Each line is one
-   event that needs you: BLOCKED, REVIEW, FAILED, ESCALATED, APPROVED, CHANGES
-   or JOINED.
+   event that needs you (table in section 4). The command remembers its place:
+   after a break it first prints what you missed. `HUB DOWN` means the hub
+   itself stopped: start it again with `AC hub --detach`.
 
 ## 2. Hire employees
 
@@ -43,11 +49,13 @@ also make one when asked:
 ```bash
 AC invite --role senior-engineer --name "Asha"
 AC invite --role junior-engineer --name "Ravi" --reports-to senior-1
+AC invite --for senior-1      # same employee: new laptop, lost key, update from 1.x
 ```
 
-Give the user the full `AC1-…` code and the line to say on the new laptop:
-*"join the company with code AC1-…"*. A code works once and expires in 24h.
+Give the user the full `AC2-…` code and the line to say on the new laptop:
+*"join the company with code AC2-…"*. A code works once and expires in 24h.
 By default, juniors report to the first senior, everyone else to you.
+`--for` keeps the employee's id, tasks and history, and ends the old key.
 
 `AC team` shows the org chart with live status.
 
@@ -81,7 +89,9 @@ By default, juniors report to the first senior, everyone else to you.
    AC task --to junior-1 --title "[T2] Tests for scoring API" --body-file <tmp>/t2.md --depends 1 --reviewer senior-1
    ```
    An idle, online employee starts immediately. Busy or offline employees get
-   the task when they are free or reconnect.
+   the task when they are free or reconnect. If the command prints a warning
+   (for example a GitHub login that may not push workflow files), solve that
+   first: the task would fail at the very end.
 
 ## 4. React to events
 
@@ -92,7 +102,13 @@ By default, juniors report to the first senior, everyone else to you.
 | `APPROVED`   | By a senior or by you. Tell the user the branch or PR is ready for a human to merge. |
 | `FAILED`     | Agent crashed or timed out. A timeout usually means the task is too big: cancel and split. Rerun with `AC ready <n>` only after you changed something. Repeated failures on one laptop: tell the user. |
 | `ESCALATED`  | A senior's review run failed. You are now the reviewer.                             |
+| `LOST`       | A laptop has been offline for 10 minutes while it holds a task. Usually wait: it keeps the task and reports when it is back. Urgent? `AC reassign <n> --to <id>`. |
+| `LATE`       | A report came in after you moved or closed the task. Nothing changed. Read it with `AC show <n>`: it may hold finished work on a branch. |
 | `JOINED`     | Tell the user. Offer to assign ready work.                                          |
+
+`RETRY` and `RESUMED` appear in the feed only. A run that was cut off (reboot,
+crash, closed laptop) starts again by itself on the same branch, twice at
+most. Then it becomes `FAILED`.
 
 ## 5. Review
 
@@ -119,7 +135,19 @@ Needs you: merge w/senior-1/1-scoring-api. Blocked: none.
 
 ## Other commands
 
-`AC board` (tasks by status), `AC events` (recent), `AC reassign <n> --to <id>`,
+`AC board` (tasks by status), `AC events` (recent),
+`AC reassign <n> --to <id>` (also while it runs: the old agent stops, the new
+one continues from the last pushed commit),
 `AC reviewer <n> --to <id|manager>` (change who reviews a task),
 `AC cancel <n>` (also stops a running agent), `AC ready <n>` (release a held or
-blocked task), `AC remove <id>` (fire an employee; their token stops working).
+blocked task), `AC remove <id>` (fire an employee; their key stops working),
+`AC doctor` (check hub, tunnel and database).
+
+## Update from 1.x
+
+Do it while no task runs: a 1.x agent that is still busy cannot report to the new
+hub, so its task starts again. Update the skill on every laptop, then run
+`AC stop hub` and `AC hub --detach`.
+Tasks, history and people stay; the old database is kept as
+`hub.db.v1-backup`. 1.x stored no keys, so every employee needs one new code:
+`AC invite --for <id>`. `AC team` lists who still has to rejoin.
