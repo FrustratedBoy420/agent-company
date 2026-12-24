@@ -1,6 +1,7 @@
 import json
 import socket
 import subprocess
+import sys
 import threading
 import time
 import unittest
@@ -245,6 +246,15 @@ class FindingTheHub(Served):
         self.assertRegex(net.discover("c0" * 8, b"k" * 32, [port])[0], rf"^http://[\d.]+:{port}$")
         self.assertEqual(net.discover("c0" * 8, b"other" * 8, [port], 0.5), [], "answer sealed with another key")
         self.assertEqual(net.discover("ff" * 8, b"k" * 32, [port], 0.5), [], "another company")
+
+    def test_starting_a_hub_asks_no_name_server(self):
+        """Some Macs need half a minute to look up their own name."""
+        never = mock.Mock(side_effect=AssertionError("name lookup"))
+        with mock.patch.multiple(socket, getfqdn=never, gethostbyaddr=never, gethostbyname=never):
+            hub_mod.Server(("127.0.0.1", 0), self.h).server_close()
+            if sys.platform != "win32":
+                with mock.patch.object(socket, "getaddrinfo", never):
+                    net.local_ips()
 
     def make_repo(self) -> tuple:
         folder = scratch("git")

@@ -28,7 +28,7 @@ import urllib.request
 from pathlib import Path
 from urllib.parse import urlparse
 
-from .base import GIT, GIT_ENV, HOME, alive, kill_pid, proc_ident, run, spawn_detached, tail
+from .base import GIT, GIT_ENV, HOME, WIN, alive, kill_pid, proc_ident, run, spawn_detached, tail
 from .wire import BadSeal, Box, b64, unb64
 
 MAX_BODY = 8_000_000
@@ -126,10 +126,11 @@ def local_ips(limit: int = 5) -> list:
     tailscale = _source_ip("100.100.100.100")
     if tailscale.startswith("100."):
         found.append(tailscale)
-    try:
-        found += [i[4][0] for i in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)]
-    except OSError:
-        pass
+    if WIN:  # answers from the network adapters. Other systems ask DNS for our own name: half a minute on some Macs
+        try:
+            found += [i[4][0] for i in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)]
+        except OSError:
+            pass
     good = [ip for ip in found if ip and not ip.startswith(("127.", "169.254.", "0."))]
     return list(dict.fromkeys(good))[:limit]
 

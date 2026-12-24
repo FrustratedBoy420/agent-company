@@ -15,6 +15,7 @@ import json
 import re
 import secrets
 import socket
+import socketserver
 import sqlite3
 import sys
 import threading
@@ -686,7 +687,8 @@ class Server(ThreadingHTTPServer):
     def server_bind(self) -> None:
         if WIN:
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
-        super().server_bind()
+        socketserver.TCPServer.server_bind(self)  # HTTPServer would look up this laptop's name: half a minute on some Macs
+        self.server_name, self.server_port = self.server_address[:2]
 
     def process_request(self, request, client_address) -> None:
         if threading.active_count() > MAX_THREADS:  # a flood from outside must not take this laptop down
